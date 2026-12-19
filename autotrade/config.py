@@ -70,6 +70,10 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8765
     log_dir: str = "logs"
+    # Host names the Android app uses to reach this server through a reverse
+    # proxy on the same machine, e.g. ["autotrade.tail1234.ts.net"]. The phone
+    # API also needs AUTOTRADE_PHONE_TOKEN in .env. See docs/ANDROID.md.
+    phone_hosts: list[str] = field(default_factory=list)
 
     def lot_qty(self, lot_size: int) -> int:
         return self.lots_per_tap * lot_size

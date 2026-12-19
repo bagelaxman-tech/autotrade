@@ -248,8 +248,9 @@ class Engine:
                     for oid, o in list(self.broker.open_orders.items()):
                         if o.side == "BUY":
                             self.broker.cancel(oid)
+                    why = "kill switch" if "Kill switch" in msg else "auto-sell"
                     for p in list(self.positions.values()):
-                        self._forced_exit(p, "auto-sell")
+                        self._forced_exit(p, why)
             # re-price working exits every second until filled
             now = time.monotonic()
             for oid, o in list(self.broker.open_orders.items()):
@@ -316,6 +317,7 @@ class Engine:
                 "positions": cols, "realized": round(self.realized, 2),
                 "unrealized": round(self.unrealized(), 2), "day_loss": round(self.day_loss(), 2),
                 "limits": {"daily_loss_limit": self.s.daily_loss_limit,
+                           "daily_loss_action": self.s.daily_loss_action,
                            "warn_levels": self.s.warn_levels,
                            "auto_squareoff_loss": self.s.auto_squareoff_loss,
                            "capital": self.s.capital},

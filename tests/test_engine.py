@@ -173,8 +173,8 @@ def test_stop_loss_and_target(tmp_path):
     assert eng.realized < 0
 
 
-def test_no_stop_loss_by_default(tmp_path):
-    eng, q, chain = make(tmp_path)
+def test_stop_loss_can_be_turned_off(tmp_path):
+    eng, q, chain = make(tmp_path, stop_loss_points=None, target_points=None)
     ce = chain.atm(TUE, 24010, "CE")
     quote(q, ce, 120.0)
     eng.tap("BUY", "CE")
@@ -193,8 +193,9 @@ def _lose(eng, q, chain, loss_per_unit, opt="CE"):
 
 def test_daily_loss_limit_blocks_new_entries(tmp_path):
     # small limits so one 65-unit position can trip them
-    eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000,
-                         warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5)
+    eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000, daily_loss_action="block",
+                         warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5,
+                         stop_loss_points=None, target_points=None)
     _lose(eng, q, chain, 20)    # (500.5 - 479.5) * 65 = 1365 loss
     assert eng.risk.entries_blocked_reason
     pe = chain.atm(TUE, 24010, "PE")
@@ -205,8 +206,9 @@ def test_daily_loss_limit_blocks_new_entries(tmp_path):
 
 
 def test_warnings_and_auto_squareoff(tmp_path):
-    eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000,
-                         warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5)
+    eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000, daily_loss_action="block",
+                         warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5,
+                         stop_loss_points=None, target_points=None)
     c = _lose(eng, q, chain, 35)   # ~2340 loss -> first warning
     warns = [e for e in eng.events if e["level"] == "warn" and "Warning" in e["msg"]]
     assert len(warns) == 1
@@ -220,11 +222,13 @@ def test_warnings_and_auto_squareoff(tmp_path):
     assert len([e for e in eng.events if "Warning" in e["msg"]]) == 2
 
 
-def test_default_limits_match_plan():
+def test_default_limits():
     s = Settings()
     assert s.dry_run is True
-    assert (s.capital, s.daily_loss_limit, s.auto_squareoff_loss) == (400_000, 40_000, 320_000)
-    assert s.warn_levels == [120_000, 200_000]
+    assert (s.capital, s.daily_loss_limit, s.auto_squareoff_loss) == (400_000, 10_000, 320_000)
+    assert s.daily_loss_action == "kill"
+    assert s.warn_levels == [5_000, 7_500]
+    assert (s.stop_loss_points, s.target_points) == (15, 30)
     assert s.price_band_pct == 3.0 and s.expected_lot_size == 65
 
 
@@ -241,3 +245,21 @@ def test_kill_switch(tmp_path):
     assert len(eng.positions) == 2
     eng.kill_switch()
     assert not eng.positions
+
+
+def test_daily_limit_fires_kill_switch_by_default(tmp_path):
+    # default ₹10,000 limit with "kill": warnings at 5k / 7.5k, then sell everything and stop
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None)
+    ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
+    quote(q, ce, 300.0); quote(q, pe, 300.0)
+    assert eng.tap("BUY", "CE")["ok"] and eng.tap("BUY", "PE")["ok"]
+    quote(q, ce, 250.0); quote(q, pe, 250.0)   # (300.5-249.5)*65*2 = ₹6,630
+    eng.monitor()
+    assert len([e for e in eng.events if "Warning" in e["msg"]]) == 1 and eng.positions
+    quote(q, ce, 220.0); quote(q, pe, 220.0)   # ₹10,530
+    eng.monitor()
+    assert eng.risk.halted and not eng.positions
+    assert eng.realized < -10_000
+    r = eng.tap("BUY", "CE")
+    assert not r["ok"] and "Kill switch fired" in r["error"]
+    assert any("kill switch" in e["msg"] for e in eng.events if e["level"] == "order")

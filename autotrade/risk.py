@@ -23,7 +23,8 @@ class RiskManager:
         self._last_tap: dict[tuple, float] = {}
         self.warned: set[float] = set()
         self.entries_blocked_reason: str | None = None
-        self.halted = False  # auto square-off fired: no more entries today
+        self.halted = False  # everything was sold by a loss limit: no more entries today
+        self._backstop_hit = False
 
     # ---- per-tap checks -----------------------------------------------
     def _rate_and_double_tap(self, key: tuple, mono: float) -> None:
@@ -52,7 +53,9 @@ class RiskManager:
         wall = time.time() if wall is None else wall
         mono = time.monotonic() if mono is None else mono
         if self.halted:
-            raise Refused("Auto-sell fired today. New entries are blocked until tomorrow.")
+            raise Refused(self.entries_blocked_reason if self.entries_blocked_reason and
+                          self.s.daily_loss_action == "kill" and not self._backstop_hit
+                          else "Auto-sell fired today. New entries are blocked until tomorrow.")
         if not self.cal.is_open(now):
             if self.cal.is_trading_day(now.date()):
                 raise Refused("Market is closed right now")
@@ -93,13 +96,24 @@ class RiskManager:
         for level in sorted(self.s.warn_levels):
             if day_loss >= level and level not in self.warned:
                 self.warned.add(level)
+                nxt = (self.s.daily_loss_limit if self.s.daily_loss_action == "kill"
+                       else self.s.auto_squareoff_loss)
                 events.append(("warn", f"Warning: today's loss is ₹{day_loss:,.0f}, past ₹{level:,.0f}. "
-                                       f"Auto-sell at ₹{self.s.auto_squareoff_loss:,.0f}."))
+                                       f"Everything is sold at ₹{nxt:,.0f}."))
         if day_loss >= self.s.daily_loss_limit and not self.entries_blocked_reason:
-            self.entries_blocked_reason = (
-                f"Daily loss limit of ₹{self.s.daily_loss_limit:,.0f} reached. New entries blocked.")
-            events.append(("block", self.entries_blocked_reason))
-        if day_loss >= self.s.auto_squareoff_loss and not self.halted:
+            if self.s.daily_loss_action == "kill":
+                self.entries_blocked_reason = (
+                    f"Daily loss limit of ₹{self.s.daily_loss_limit:,.0f} reached. "
+                    "Kill switch fired: everything sold, trading stopped for today.")
+                if not self.halted:
+                    self.halted = True
+                    events.append(("squareoff", self.entries_blocked_reason))
+            else:
+                self.entries_blocked_reason = (
+                    f"Daily loss limit of ₹{self.s.daily_loss_limit:,.0f} reached. New entries blocked.")
+                events.append(("block", self.entries_blocked_reason))
+        if day_loss >= self.s.auto_squareoff_loss and not self._backstop_hit:
+            self._backstop_hit = True
             self.halted = True
             events.append(("squareoff", f"Loss ₹{day_loss:,.0f} reached the auto-sell level "
                                         f"₹{self.s.auto_squareoff_loss:,.0f}. Selling everything."))

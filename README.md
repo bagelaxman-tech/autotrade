@@ -60,15 +60,20 @@ Open http://127.0.0.1:8765.
   than 3% from the last price.
 - Max 1 lot (65 units) per order, max 2 open positions.
 - Max 2 orders a second, and a double-tap guard.
-- Daily loss limit (₹40,000) blocks new entries for the day.
+- Trading not stopped for the day by the loss limit.
+
+## Loss limits and exits
 
 The day's loss counts booked losses plus open positions marked at the bid.
-Warnings appear at ₹1,20,000 and ₹2,00,000. At ₹3,20,000 the tool sells every
-open position with limit orders 2 ticks under the bid, re-priced every second,
-and blocks new entries for the day.
 
-Stop-loss and target are settings (`stop_loss_points`, `target_points` or the
-`_pct` versions) and are **not set** by default.
+- Warnings at ₹5,000 and ₹7,500.
+- At ₹10,000 the kill switch fires: every open position is sold with limit
+  orders 2 ticks under the bid, re-priced every second, and trading stops for
+  the day. (`daily_loss_action = "block"` would only stop new entries.)
+- ₹3,20,000 (80% of capital) stays as a last-resort backstop.
+- Each entry gets a 15-point stop-loss (₹975 per lot) and a 30-point target
+  (₹1,950 per lot). Change or turn off with `stop_loss_points` and
+  `target_points` (or the `_pct` versions).
 
 Every tap, order, fill and refusal is written to `logs/YYYY-MM-DD.jsonl`,
 including the exact `kite.place_order` parameters.

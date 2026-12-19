@@ -86,8 +86,7 @@
   </div>
   <div class="card" id="riskcard" hidden>
     <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap">
-      <div><b>Today's loss</b> <span id="loss">₹0</span> of ₹<span id="sq"></span> auto-sell
-        · daily limit on new trades ₹<span id="dl"></span></div>
+      <div><b>Today's loss</b> <span id="loss">₹0</span> of <span id="limtxt"></span></div>
       <button class="kill" id="kill">KILL SWITCH: exit everything <kbd>Shift+K</kbd></button>
     </div>
     <div class="meter" id="meter"><i id="bar"></i></div>
@@ -166,15 +165,19 @@ async function refresh() {
     $(l + "-pos").innerHTML = posRows(s.positions[o]);
   }
   const L = s.limits;
-  $("loss").textContent = rs(s.day_loss); $("sq").textContent = L.auto_squareoff_loss.toLocaleString("en-IN");
-  $("dl").textContent = L.daily_loss_limit.toLocaleString("en-IN");
-  $("bar").style.width = Math.min(100, s.day_loss / L.auto_squareoff_loss * 100) + "%";
+  const kill = L.daily_loss_action === "kill";
+  const scale = kill ? L.daily_loss_limit : L.auto_squareoff_loss;
+  $("loss").textContent = rs(s.day_loss);
+  $("limtxt").textContent = kill
+    ? `₹${L.daily_loss_limit.toLocaleString("en-IN")} daily limit (kill switch fires and trading stops)`
+    : `₹${L.auto_squareoff_loss.toLocaleString("en-IN")} auto-sell · new trades stop at ₹${L.daily_loss_limit.toLocaleString("en-IN")}`;
+  $("bar").style.width = Math.min(100, s.day_loss / scale * 100) + "%";
   const m = $("meter"); m.querySelectorAll("s").forEach(x => x.remove());
-  [L.daily_loss_limit, ...L.warn_levels].forEach(v => { const t = document.createElement("s"); t.style.left = (v / L.auto_squareoff_loss * 100) + "%"; m.appendChild(t); });
+  [L.daily_loss_limit, ...L.warn_levels].filter(v => v < scale).forEach(v => { const t = document.createElement("s"); t.style.left = (v / scale * 100) + "%"; m.appendChild(t); });
   const b = $("banners"); b.innerHTML = "";
   const add = (t, cls) => { const d = document.createElement("div"); d.className = "banner " + (cls || ""); d.textContent = t; b.appendChild(d); };
-  if (s.halted) add("Auto-sell fired. All positions are being sold and new entries are blocked for today.", "danger");
-  else if (s.entries_blocked) add(s.entries_blocked, "danger");
+  if (s.entries_blocked) add(s.entries_blocked, "danger");
+  else if (s.halted) add("Auto-sell fired. All positions are being sold and new entries are blocked for today.", "danger");
   if (s.sim) add("Simulated prices. Nothing here is real.");
   s.banners.forEach(t => add(t));
   const ev = $("events"); ev.innerHTML = "";

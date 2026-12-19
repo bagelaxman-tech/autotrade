@@ -37,9 +37,10 @@ class Settings:
 
     # --- Capital and loss limits (rupees) -----------------------------------
     capital: float = 400_000
-    daily_loss_limit: float = 40_000     # blocks NEW entries (to be confirmed)
-    warn_levels: list[float] = field(default_factory=lambda: [120_000, 200_000])
-    auto_squareoff_loss: float = 320_000  # sells everything, blocks the day
+    daily_loss_limit: float = 10_000     # 2.5% of capital
+    daily_loss_action: str = "kill"      # "kill": exit everything + stop for the day; "block": only stop new entries
+    warn_levels: list[float] = field(default_factory=lambda: [5_000, 7_500])
+    auto_squareoff_loss: float = 320_000  # last-resort backstop (80% of capital)
 
     # --- Per-order guards ---------------------------------------------------
     max_lots_per_order: int = 1
@@ -47,11 +48,11 @@ class Settings:
     max_orders_per_second: int = 2
     double_tap_ms: int = 700
 
-    # --- Exits (unknown yet: None means "not set", no automatic exit) --------
-    # Option premium points, e.g. stop_loss_points = 10 sells if the premium
-    # falls 10 points below your entry. Use either points or percent.
-    stop_loss_points: float | None = None
-    target_points: float | None = None
+    # --- Exits (None means "not set", no automatic exit) --------------------
+    # Option premium points: stop_loss_points = 15 sells if the premium falls
+    # 15 points below your entry. Use either points or percent, not both.
+    stop_loss_points: float | None = 15.0   # ₹975 per lot
+    target_points: float | None = 30.0      # ₹1,950 per lot (2 : 1)
     stop_loss_pct: float | None = None
     target_pct: float | None = None
 
@@ -103,6 +104,8 @@ def validate(s: Settings) -> None:
             f"lots_per_tap ({s.lots_per_tap}) is above max_lots_per_order ({s.max_lots_per_order})")
     if not (0 < s.daily_loss_limit <= s.auto_squareoff_loss <= s.capital):
         raise ValueError("Need 0 < daily_loss_limit <= auto_squareoff_loss <= capital")
+    if s.daily_loss_action not in ("kill", "block"):
+        raise ValueError('daily_loss_action must be "kill" or "block"')
     if s.stop_loss_points is not None and s.stop_loss_pct is not None:
         raise ValueError("Set stop_loss_points or stop_loss_pct, not both")
     if s.target_points is not None and s.target_pct is not None:

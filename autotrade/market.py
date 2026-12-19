@@ -15,6 +15,10 @@ class Quote:
     bid: float | None
     ask: float | None
     ts: float  # time.time() when received
+    close: float | None = None    # previous day's close, for change %
+    oi: int | None = None         # open interest (units)
+    oi_open: int | None = None    # first OI seen today, for OI change
+    volume: int | None = None     # units traded today
 
 
 class QuoteStore:
@@ -23,9 +27,17 @@ class QuoteStore:
         self._lock = threading.Lock()
 
     def update(self, token: int, ltp: float, bid: float | None, ask: float | None,
-               ts: float | None = None) -> None:
+               ts: float | None = None, close: float | None = None, oi: int | None = None,
+               volume: int | None = None, oi_prev: int | None = None) -> None:
+        """oi_prev: previous day's OI if known; otherwise OI change counts from the first tick seen."""
         with self._lock:
-            self._q[token] = Quote(ltp, bid, ask, ts if ts is not None else time.time())
+            old = self._q.get(token)
+            oi_open = oi_prev if oi_prev is not None else (old.oi_open if old and old.oi_open is not None else oi)
+            self._q[token] = Quote(ltp, bid, ask, ts if ts is not None else time.time(),
+                                   close if close is not None else (old.close if old else None),
+                                   oi if oi is not None else (old.oi if old else None),
+                                   oi_open,
+                                   volume if volume is not None else (old.volume if old else None))
 
     def get(self, token: int) -> Quote | None:
         with self._lock:
@@ -66,7 +78,9 @@ class KiteFeed:
             depth = t.get("depth") or {}
             buy = (depth.get("buy") or [{}])[0].get("price") or None
             sell = (depth.get("sell") or [{}])[0].get("price") or None
-            self.store.update(t["instrument_token"], t.get("last_price"), buy, sell, now)
+            self.store.update(t["instrument_token"], t.get("last_price"), buy, sell, now,
+                              close=(t.get("ohlc") or {}).get("close"), oi=t.get("oi"),
+                              volume=t.get("volume_traded"))
 
 
 def make_sim_chain(today, spot: float = 24000.0, lot_size: int = 65) -> list[dict]:

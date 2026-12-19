@@ -140,6 +140,8 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
             raise HTTPException(409, "Log in first")
         return st.engine.kill_switch()
 
+    from . import chain_view
+    chain_view.register(app, st, check_token)
     return app
 
 

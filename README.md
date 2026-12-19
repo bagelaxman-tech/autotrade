@@ -19,7 +19,22 @@ refused by this version.
 | `9` | Sell your open PUT |
 | `Shift+K` | Kill switch: cancel open buys and exit everything |
 
-Calls are blue and puts are orange, always labelled CALL or PUT. Sell only
+Calls are blue and puts are orange, always labelled CALL or PUT.
+
+### Option chain
+
+Open http://127.0.0.1:8765/chain (or **Option chain →** on the main screen).
+Calls on the left, strikes in the middle, puts on the right, with the ATM
+strike highlighted, in-the-money cells shaded and a line where Nifty is
+trading. Columns: LTP, LTP change %, OI (lakh) with bars, OI change %,
+volume, IV, bid/ask, and delta, theta, gamma, vega (toggle at the top). Pick
+any listed expiry. Hover a row and press **B** or **S** on either side to buy
+or sell that strike in one tap, through the same safety checks. A badge on the
+strike shows lots you hold.
+
+IV and greeks are worked out from the bid/ask mid with Black-Scholes
+(6.5% rate). With a live Kite login, OI change counts from the first tick the
+app sees today, because Kite's feed doesn't carry yesterday's OI. Sell only
 closes a position you hold; the tool never sells options short.
 
 ## Setup

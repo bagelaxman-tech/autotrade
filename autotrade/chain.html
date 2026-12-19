@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Option chain · NIFTY</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ce:#1565c0; --pe:#c2410c; --ink:#2b2b2b; --muted:#8a8f98; --line:#eceef1; --itm:#fffbea;
+          --atm:#eef4ff; --buy:#4184f3; --sell:#e8584f; --up:#2e9d5b; --down:#d9443a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
+  .bar { position:sticky; top:0; z-index:5; display:flex; gap:16px; align-items:center; flex-wrap:wrap;
+         padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); }
+  .bar .u { font-weight:700; font-size:15px; }
+  .bar select, .bar label { font:inherit; color:var(--ink); }
+  .bar select { padding:4px 6px; border:1px solid #d5d8dd; border-radius:3px; background:#fff; }
+  .mode { font-weight:700; padding:2px 8px; border-radius:3px; background:#fff4cc; color:#6b4f00; font-size:12px; }
+  .muted { color:var(--muted); }
+  .up { color:var(--up); } .down { color:var(--down); }
+  .cols { display:flex; gap:10px; margin-left:auto; color:#555; }
+  a { color:var(--buy); text-decoration:none; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  thead th { position:sticky; top:49px; z-index:4; background:#fafbfc; font-weight:500; color:#666;
+             padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; font-size:12px; }
+  thead tr.sides th { top:49px; font-size:12px; font-weight:700; letter-spacing:.04em; text-align:center; background:#fff; }
+  thead tr.heads th { top:75px; }
+  th.calls { color:var(--ce); border-bottom:2px solid var(--ce); }
+  th.puts { color:var(--pe); border-bottom:2px solid var(--pe); }
+  td { padding:5px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; position:relative; }
+  td.strike { text-align:center; font-weight:600; background:#f7f8fa; min-width:84px; }
+  tr.atm td.strike { background:var(--atm); color:var(--ce); }
+  td.itm { background:var(--itm); }
+  tr:hover td { background-color:#f3f6fb; }
+  tr:hover td.itm { background-color:#fbf4d8; }
+  td.oi .b { position:absolute; top:4px; bottom:4px; opacity:.16; border-radius:2px; }
+  td.ce.oi .b { right:0; background:var(--ce); } td.pe.oi .b { left:0; background:var(--pe); }
+  td.oi span { position:relative; }
+  .acts { display:none; position:absolute; top:50%; transform:translateY(-50%); gap:4px; z-index:2; }
+  td.ltp { min-width:118px; }
+  td.ltp .acts { left:4px; }
+  tr:hover .acts { display:flex; }
+  .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; width:24px; height:22px; color:#fff; cursor:pointer; }
+  .acts .B { background:var(--buy); } .acts .S { background:var(--sell); }
+  .held { display:inline-block; font-size:10px; font-weight:700; padding:0 4px; border-radius:3px; color:#fff; margin:0 4px; }
+  .held.ce { background:var(--ce); } .held.pe { background:var(--pe); }
+  tr.spotline td { padding:0; border:0; height:20px; background:#fff !important; }
+  tr.spotline td div { position:relative; border-top:1px solid var(--ce); top:0; }
+  tr.spotline td div span { position:absolute; left:50%; top:0; transform:translate(-50%, -50%); background:var(--ce); color:#fff;
+                             font-size:11px; font-weight:600; padding:2px 10px; border-radius:10px; white-space:nowrap; z-index:3; }
+  thead th.strike { text-align:center; }
+  .hide-greeks .g, .hide-iv .iv, .hide-vol .vol, .hide-ba .ba, .hide-oichg .oic { display:none; }
+  #flash { position:fixed; right:16px; bottom:16px; padding:10px 14px; border-radius:4px; color:#fff; display:none; max-width:420px; z-index:9; }
+  .empty { padding:60px; text-align:center; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="u">NIFTY</span>
+  <select id="expiry" aria-label="Expiry"></select>
+  <span><b id="spot">–</b> <span id="spotchg" class="muted"></span></span>
+  <span class="muted" id="meta"></span>
+  <span class="mode" id="mode">PRACTICE</span>
+  <div class="cols">
+    <label><input type="checkbox" id="c-greeks"> Greeks</label>
+    <label><input type="checkbox" id="c-iv" checked> IV</label>
+    <label><input type="checkbox" id="c-oichg" checked> OI chg</label>
+    <label><input type="checkbox" id="c-vol"> Volume</label>
+    <label><input type="checkbox" id="c-ba"> Bid / Ask</label>
+    <select id="nstrikes" aria-label="Strikes">
+      <option value="10">10 strikes</option><option value="15" selected>15 strikes</option><option value="25">25 strikes</option>
+    </select>
+    <a href="/">← One-tap screen</a>
+  </div>
+</div>
+<table id="tbl">
+  <thead>
+    <tr class="sides"><th class="calls" id="calls-h">CALLS</th><th></th><th class="puts" id="puts-h">PUTS</th></tr>
+    <tr class="heads" id="heads"></tr>
+  </thead>
+  <tbody id="body"><tr><td class="empty" colspan="40">Loading…</td></tr></tbody>
+</table>
+<div id="flash"></div>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = id => document.getElementById(id);
+// Column layout mirrors a standard broker option chain: calls read right-to-left toward the strike.
+const COLS = [
+  {k: "delta", h: "Delta", cls: "g", f: v => fx(v, 2)},
+  {k: "theta", h: "Theta", cls: "g", f: v => fx(v, 2)},
+  {k: "gamma", h: "Gamma", cls: "g", f: v => fx(v, 4)},
+  {k: "vega", h: "Vega", cls: "g", f: v => fx(v, 2)},
+  {k: "iv", h: "IV", cls: "iv", f: v => fx(v, 1)},
+  {k: "volume", h: "Volume", cls: "vol", f: v => lakh(v)},
+  {k: "oi_chg_pct", h: "OI chg %", cls: "oic", f: v => pct(v), color: true},
+  {k: "oi", h: "OI (lakh)", cls: "oi", f: v => lakh(v)},
+  {k: "bid", h: "Bid", cls: "ba", f: v => fx(v, 2)},
+  {k: "ask", h: "Ask", cls: "ba", f: v => fx(v, 2)},
+  {k: "chg_pct", h: "LTP chg %", cls: "chg", f: v => pct(v), color: true},
+  {k: "ltp", h: "LTP", cls: "ltp", f: v => fx(v, 2)},
+];
+const CALL_COLS = COLS;                       // outer → inner (strike)
+const PUT_COLS = [...COLS].reverse();         // inner (strike) → outer
+const fx = (v, d) => v == null ? "–" : Number(v).toFixed(d);
+const pct = v => v == null ? "–" : (v > 0 ? "+" : "") + Number(v).toFixed(2);
+const lakh = v => v == null ? "–" : (v / 1e5).toFixed(2);
+let state = {expiry: null, keyset: "", cells: {}, busy: false, maxOi: 1};
+
+function flash(msg, bad) {
+  const f = $("flash"); f.textContent = msg; f.style.background = bad ? "#d9443a" : "#2e9d5b";
+  f.style.display = "block"; clearTimeout(f._t); f._t = setTimeout(() => f.style.display = "none", 3500);
+}
+
+async function tap(action, token, opt) {
+  if (state.busy) return;              // this tap's own request is still running
+  state.busy = true;
+  try {
+    const r = await fetch(`/api/chain/tap/${action}/${token}/${opt}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+    const j = await r.json();
+    if (j.ok) flash(`${action} ${opt === "CE" ? "CALL" : "PUT"}: order ${j.order_id} ${j.status}`, false);
+    else flash(j.error || j.detail || "Refused", true);
+  } catch (e) { flash("Could not reach the app", true); }
+  finally { state.busy = false; refresh(); }
+}
+
+function heads() {
+  const tr = $("heads"); tr.innerHTML = "";
+  const th = (t, cls) => { const e = document.createElement("th"); e.textContent = t; e.className = cls || ""; tr.appendChild(e); };
+  CALL_COLS.forEach(c => th(c.h, c.cls));
+  th("Strike", "strike");
+  PUT_COLS.forEach(c => th(c.h, c.cls));
+  // side headers span the visible columns
+  const vis = cols => cols.filter(c => !hidden(c.cls)).length;
+  $("calls-h").colSpan = vis(CALL_COLS); $("puts-h").colSpan = vis(PUT_COLS);
+}
+function hidden(cls) {
+  const t = $("tbl").classList;
+  return (cls === "g" && t.contains("hide-greeks")) || (cls === "iv" && t.contains("hide-iv")) ||
+         (cls === "vol" && t.contains("hide-vol")) || (cls === "ba" && t.contains("hide-ba")) ||
+         (cls === "oic" && t.contains("hide-oichg"));
+}
+function applyCols() {
+  const t = $("tbl").classList;
+  t.toggle("hide-greeks", !$("c-greeks").checked); t.toggle("hide-iv", !$("c-iv").checked);
+  t.toggle("hide-vol", !$("c-vol").checked); t.toggle("hide-ba", !$("c-ba").checked);
+  t.toggle("hide-oichg", !$("c-oichg").checked);
+  heads();
+}
+["c-greeks", "c-iv", "c-vol", "c-ba", "c-oichg"].forEach(id => $(id).addEventListener("change", applyCols));
+$("expiry").addEventListener("change", () => { state.expiry = $("expiry").value; state.keyset = ""; refresh(); });
+$("nstrikes").addEventListener("change", () => { state.keyset = ""; refresh(); });
+
+function buildRows(d) {
+  const body = $("body"); body.innerHTML = ""; state.cells = {};
+  d.rows.forEach(r => {
+    const tr = document.createElement("tr"); tr.dataset.strike = r.strike;
+    const sideCells = (opt, cols) => cols.map(c => {
+      const td = document.createElement("td"); td.className = `${opt.toLowerCase()} ${c.cls}`;
+      if (c.cls === "oi") { const b = document.createElement("i"); b.className = "b"; td.appendChild(b); }
+      const sp = document.createElement("span"); td.appendChild(sp);
+      if (c.k === "ltp" && r[opt]) {
+        const acts = document.createElement("div"); acts.className = "acts";
+        for (const a of ["B", "S"]) {
+          const b = document.createElement("button"); b.className = a; b.textContent = a;
+          b.title = `${a === "B" ? "Buy" : "Sell"} ${r.strike} ${opt === "CE" ? "CALL" : "PUT"}`;
+          b.addEventListener("click", ev => { ev.stopPropagation(); tap(a === "B" ? "BUY" : "SELL", r[opt].token, opt); });
+          acts.appendChild(b);
+        }
+        td.appendChild(acts);
+      }
+      state.cells[`${r.strike}|${opt}|${c.k}`] = td; tr.appendChild(td); return td;
+    });
+    sideCells("CE", CALL_COLS);
+    const st = document.createElement("td"); st.className = "strike"; tr.appendChild(st);
+    state.cells[`${r.strike}|strike`] = st;
+    sideCells("PE", PUT_COLS);
+    body.appendChild(tr);
+  });
+  const spot = document.createElement("tr"); spot.className = "spotline"; spot.id = "spotline";
+  const td = document.createElement("td"); td.colSpan = 40; const dv = document.createElement("div");
+  const sp = document.createElement("span"); dv.appendChild(sp); td.appendChild(dv); spot.appendChild(td);
+  state.spotRow = spot;
+}
+
+function fill(d) {
+  state.maxOi = Math.max(1, ...d.rows.flatMap(r => ["CE", "PE"].map(o => (r[o] && r[o].oi) || 0)));
+  d.rows.forEach(r => {
+    const tr = $("body").querySelector(`tr[data-strike="${r.strike}"]`);
+    tr.classList.toggle("atm", r.atm);
+    const st = state.cells[`${r.strike}|strike`]; st.textContent = "";
+    const held = (opt) => { const s = r[opt]; if (s && s.held_lots) { const b = document.createElement("span"); b.className = "held " + opt.toLowerCase(); b.textContent = `${s.held_lots}L`; b.title = `You hold ${s.held_lots} lot`; return b; } return null; };
+    const hc = held("CE"); if (hc) st.appendChild(hc);
+    st.appendChild(document.createTextNode(r.strike));
+    const hp = held("PE"); if (hp) st.appendChild(hp);
+    for (const opt of ["CE", "PE"]) {
+      const s = r[opt] || {};
+      const itm = opt === "CE" ? r.strike < d.spot : r.strike > d.spot;
+      for (const c of COLS) {
+        const td = state.cells[`${r.strike}|${opt}|${c.k}`];
+        td.classList.toggle("itm", itm);
+        td.querySelector("span").textContent = c.f(s[c.k]);
+        if (c.color) { td.classList.toggle("up", s[c.k] > 0); td.classList.toggle("down", s[c.k] < 0); }
+        if (c.cls === "oi") td.querySelector(".b").style.width = ((s.oi || 0) / state.maxOi * 100) + "%";
+      }
+    }
+  });
+  // spot marker between the strikes either side of the index
+  const rows = [...$("body").querySelectorAll("tr[data-strike]")];
+  const after = rows.find(tr => Number(tr.dataset.strike) > d.spot);
+  state.spotRow.querySelector("span").textContent = `NIFTY 50  ${d.spot.toFixed(2)}`;
+  if (after) $("body").insertBefore(state.spotRow, after); else $("body").appendChild(state.spotRow);
+}
+
+async function refresh() {
+  const q = new URLSearchParams({strikes: $("nstrikes").value}); if (state.expiry) q.set("expiry", state.expiry);
+  let d; try { d = await (await fetch("/api/chain?" + q)).json(); } catch (e) { return; }
+  if (!d.logged_in) { $("body").innerHTML = '<tr><td class="empty" colspan="40">Log in on the <a href="/">one-tap screen</a> first.</td></tr>'; return; }
+  $("mode").textContent = d.mode;
+  const sel = $("expiry");
+  if (sel.options.length !== d.expiries.length) {
+    sel.innerHTML = ""; d.expiries.forEach(e => { const o = document.createElement("option"); o.value = e;
+      o.textContent = new Date(e + "T00:00:00").toLocaleDateString("en-IN", {day: "2-digit", month: "short", year: "numeric"}); sel.appendChild(o); });
+  }
+  sel.value = d.expiry; state.expiry = d.expiry;
+  if (d.spot == null) return;
+  $("spot").textContent = d.spot.toFixed(2);
+  const sc = $("spotchg"); if (d.spot_chg != null) { sc.textContent = (d.spot_chg > 0 ? "+" : "") + d.spot_chg.toFixed(2); sc.className = d.spot_chg >= 0 ? "up" : "down"; }
+  $("meta").textContent = `${d.days_left} trading day${d.days_left === 1 ? "" : "s"} to expiry · PCR ${d.pcr ?? "–"} · lot ${d.lot_size} · ${d.lots_per_tap} lot per tap`;
+  const keyset = d.expiry + ":" + d.rows.map(r => r.strike).join(",");
+  if (keyset !== state.keyset) { buildRows(d); state.keyset = keyset; }
+  fill(d);
+}
+applyCols();
+setInterval(refresh, 1000); refresh();
+</script>
+</body>
+</html>

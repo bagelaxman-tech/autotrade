@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import logging
-import math
-import random
 import threading
 import time
 from dataclasses import dataclass
@@ -69,44 +67,6 @@ class KiteFeed:
             buy = (depth.get("buy") or [{}])[0].get("price") or None
             sell = (depth.get("sell") or [{}])[0].get("price") or None
             self.store.update(t["instrument_token"], t.get("last_price"), buy, sell, now)
-
-
-class SimFeed:
-    """Made-up prices for practising without a Kite login. Never used for real orders."""
-
-    def __init__(self, store: QuoteStore, index_token: int, chain, expiry, spot: float = 24000.0,
-                 seed: int | None = None):
-        self.store, self.index_token, self.chain, self.expiry = store, index_token, chain, expiry
-        self.spot = spot
-        self.rng = random.Random(seed)
-        self._stop = threading.Event()
-
-    def option_price(self, strike: float, opt: str) -> float:
-        intrinsic = max(0.0, self.spot - strike) if opt == "CE" else max(0.0, strike - self.spot)
-        time_value = 110 * math.exp(-abs(self.spot - strike) / 250)
-        return round(max(0.05, intrinsic + time_value) * 20) / 20
-
-    def step(self) -> None:
-        self.spot += self.rng.gauss(0, 1.5)
-        now = time.time()
-        self.store.update(self.index_token, round(self.spot, 2), None, None, now)
-        for c in self.chain.contracts:
-            if c.expiry != self.expiry:
-                continue
-            p = self.option_price(c.strike, c.option_type)
-            spread = max(0.05, round(p * 0.002 * 20) / 20)
-            self.store.update(c.token, p, round(max(0.05, p - spread), 2), round(p + spread, 2), now)
-
-    def start(self, interval: float = 0.25) -> None:
-        def run():
-            while not self._stop.is_set():
-                self.step()
-                time.sleep(interval)
-        self.step()
-        threading.Thread(target=run, daemon=True, name="simfeed").start()
-
-    def stop(self) -> None:
-        self._stop.set()
 
 
 def make_sim_chain(today, spot: float = 24000.0, lot_size: int = 65) -> list[dict]:

@@ -30,9 +30,11 @@ class Order:
 class DryRunBroker:
     live = False
 
-    def __init__(self, quotes: QuoteStore, product: str = "MIS"):
+    def __init__(self, quotes: QuoteStore, product: str = "MIS", slippage=None):
+        """slippage: optional callable(order) -> adverse ticks, to make practice fills realistic."""
         self.quotes = quotes
         self.product = product
+        self.slippage = slippage
         self._ids = itertools.count(1)
         self.open_orders: dict[str, Order] = {}
 
@@ -56,10 +58,15 @@ class DryRunBroker:
         q = self.quotes.get(o.contract.token)
         if not q:
             return
-        if o.side == "BUY" and q.ask and o.limit >= q.ask:
-            o.status, o.fill_price = "COMPLETE", q.ask
-        elif o.side == "SELL" and q.bid and o.limit <= q.bid:
-            o.status, o.fill_price = "COMPLETE", q.bid
+        slip = (self.slippage(o) if self.slippage else 0) * o.contract.tick_size
+        if o.side == "BUY" and q.ask:
+            px = round(q.ask + slip, 2)   # the offer may move up before the order lands
+            if o.limit >= px:             # otherwise it rests at the limit, unfilled
+                o.status, o.fill_price = "COMPLETE", px
+        elif o.side == "SELL" and q.bid:
+            px = round(q.bid - slip, 2)
+            if o.limit <= px:
+                o.status, o.fill_price = "COMPLETE", px
 
     def poll(self) -> list[Order]:
         """Fill resting orders the market has reached. Returns newly filled orders."""

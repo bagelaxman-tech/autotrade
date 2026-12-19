@@ -1,0 +1,106 @@
+"""Safety checks every tap must pass, and the day's loss limits."""
+from __future__ import annotations
+
+import time
+from collections import deque
+from datetime import datetime
+
+from .market_calendar import MarketCalendar
+from .config import Settings
+from .instruments import Contract
+from .market import Quote
+
+
+class Refused(Exception):
+    """A tap was refused. The message is shown on screen in plain words."""
+
+
+class RiskManager:
+    def __init__(self, settings: Settings, calendar: MarketCalendar):
+        self.s = settings
+        self.cal = calendar
+        self._recent: deque[float] = deque()
+        self._last_tap: dict[tuple, float] = {}
+        self.warned: set[float] = set()
+        self.entries_blocked_reason: str | None = None
+        self.halted = False  # auto square-off fired: no more entries today
+
+    # ---- per-tap checks -----------------------------------------------
+    def _rate_and_double_tap(self, key: tuple, mono: float) -> None:
+        last = self._last_tap.get(key)
+        if last is not None and (mono - last) * 1000 < self.s.double_tap_ms:
+            raise Refused("Ignored a repeated tap (double-tap guard)")
+        while self._recent and mono - self._recent[0] >= 1.0:
+            self._recent.popleft()
+        if len(self._recent) >= self.s.max_orders_per_second:
+            raise Refused(f"More than {self.s.max_orders_per_second} orders in a second")
+
+    def _record(self, key: tuple, mono: float) -> None:
+        self._last_tap[key] = mono
+        self._recent.append(mono)
+
+    def _fresh(self, quote: Quote | None, wall: float) -> None:
+        if quote is None:
+            raise Refused("No live price for this contract yet")
+        age = wall - quote.ts
+        if age > self.s.stale_price_seconds:
+            raise Refused(f"Prices are {age:.1f}s old. Waiting for live prices.")
+
+    def check_entry(self, *, contract: Contract, qty: int, quote: Quote | None,
+                    open_positions: int, day_loss: float, now: datetime,
+                    wall: float | None = None, mono: float | None = None) -> None:
+        wall = time.time() if wall is None else wall
+        mono = time.monotonic() if mono is None else mono
+        if self.halted:
+            raise Refused("Auto-sell fired today. New entries are blocked until tomorrow.")
+        if not self.cal.is_open(now):
+            if self.cal.is_trading_day(now.date()):
+                raise Refused("Market is closed right now")
+            nxt = self.cal.next_trading_day(now.date())
+            raise Refused(f"Market is closed today. Next trading day: {nxt:%a %d %b}")
+        if contract.expiry == now.date() and now.time() >= self.s.expiry_day_cutoff:
+            raise Refused(f"Expiry day: no new entries after {self.s.expiry_day_cutoff:%H:%M}")
+        self._fresh(quote, wall)
+        max_qty = self.s.max_lots_per_order * contract.lot_size
+        if qty > max_qty:
+            raise Refused(f"{qty} units is above the {max_qty}-unit cap per order")
+        if open_positions >= self.s.max_open_positions:
+            raise Refused(f"Already {open_positions} open positions (limit {self.s.max_open_positions})")
+        if self.entries_blocked_reason:  # sticky for the rest of the day
+            raise Refused(self.entries_blocked_reason)
+        if day_loss >= self.s.daily_loss_limit:
+            self.entries_blocked_reason = (
+                f"Daily loss limit of ₹{self.s.daily_loss_limit:,.0f} reached. New entries blocked.")
+            raise Refused(self.entries_blocked_reason)
+        key = ("BUY", contract.option_type)
+        self._rate_and_double_tap(key, mono)
+        self._record(key, mono)
+
+    def check_exit(self, *, option_type: str, quote: Quote | None,
+                   wall: float | None = None, mono: float | None = None) -> None:
+        """Exits are allowed even after limits fire, but still need a live price."""
+        wall = time.time() if wall is None else wall
+        mono = time.monotonic() if mono is None else mono
+        self._fresh(quote, wall)
+        key = ("SELL", option_type)
+        self._rate_and_double_tap(key, mono)
+        self._record(key, mono)
+
+    # ---- day loss ---------------------------------------------------------
+    def evaluate(self, day_loss: float) -> list[tuple[str, str]]:
+        """Return events for the current loss: ('warn', msg), ('block', msg), ('squareoff', msg)."""
+        events = []
+        for level in sorted(self.s.warn_levels):
+            if day_loss >= level and level not in self.warned:
+                self.warned.add(level)
+                events.append(("warn", f"Warning: today's loss is ₹{day_loss:,.0f}, past ₹{level:,.0f}. "
+                                       f"Auto-sell at ₹{self.s.auto_squareoff_loss:,.0f}."))
+        if day_loss >= self.s.daily_loss_limit and not self.entries_blocked_reason:
+            self.entries_blocked_reason = (
+                f"Daily loss limit of ₹{self.s.daily_loss_limit:,.0f} reached. New entries blocked.")
+            events.append(("block", self.entries_blocked_reason))
+        if day_loss >= self.s.auto_squareoff_loss and not self.halted:
+            self.halted = True
+            events.append(("squareoff", f"Loss ₹{day_loss:,.0f} reached the auto-sell level "
+                                        f"₹{self.s.auto_squareoff_loss:,.0f}. Selling everything."))
+        return events

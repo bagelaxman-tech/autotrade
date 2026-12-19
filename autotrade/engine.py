@@ -1,0 +1,327 @@
+"""The trading engine: turns a tap into a checked, priced limit order."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .broker import DryRunBroker, Order
+from .market_calendar import MarketCalendar, now_ist
+from .config import Settings
+from .instruments import Contract, ContractTypeMismatch, OptionChain, verify_type
+from .market import QuoteStore
+from .pricing import PriceRejected, limit_price, round_to_tick
+from .risk import Refused, RiskManager
+
+FORCED = ("auto-sell", "kill switch")
+
+
+@dataclass
+class Position:
+    contract: Contract
+    qty: int
+    avg_price: float
+    stop: float | None = None
+    target: float | None = None
+
+
+class Engine:
+    def __init__(self, settings: Settings, chain: OptionChain, quotes: QuoteStore,
+                 broker: DryRunBroker, clock: Callable[[], datetime] = now_ist):
+        if not broker.live and not settings.dry_run:
+            raise RuntimeError("Live mode needs the static-IP relay (build phase 4). Not in this build.")
+        self.s, self.chain, self.quotes, self.broker, self.clock = settings, chain, quotes, broker, clock
+        self.cal = MarketCalendar(settings)
+        self.risk = RiskManager(settings, self.cal)
+        self.positions: dict[int, Position] = {}
+        self.realized = 0.0
+        self.events: list[dict] = []
+        self.lock = threading.RLock()
+        self._last_reprice: dict[str, float] = {}
+        self.log_path = Path(settings.log_dir) / f"{self.clock():%Y-%m-%d}.jsonl"
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # ---- helpers ------------------------------------------------------------
+    def expiry(self):
+        return self.chain.current_expiry(self.clock().date())
+
+    def spot(self) -> float | None:
+        q = self.quotes.get(self.s.index_token)
+        return q.ltp if q else None
+
+    def lot_size(self) -> int:
+        return self.chain.lot_size(self.expiry())
+
+    def _log(self, kind: str, **data) -> None:
+        rec = {"t": self.clock().isoformat(timespec="milliseconds"), "kind": kind,
+               "mode": "practice" if self.s.dry_run else "LIVE", **data}
+        with self.log_path.open("a") as f:
+            f.write(json.dumps(rec, default=str) + "\n")
+
+    def _event(self, level: str, msg: str) -> None:
+        self.events.append({"t": self.clock().strftime("%H:%M:%S"), "level": level, "msg": msg})
+        del self.events[:-200]
+        self._log("event", level=level, msg=msg)
+
+    def _refuse(self, msg: str, **ctx) -> dict:
+        self._event("refused", msg)
+        self._log("refused", reason=msg, **ctx)
+        return {"ok": False, "error": msg}
+
+    def mark(self, token: int) -> float | None:
+        q = self.quotes.get(token)
+        if not q:
+            return None
+        return q.bid or q.ltp
+
+    def unrealized(self) -> float:
+        total = 0.0
+        for p in self.positions.values():
+            m = self.mark(p.contract.token)
+            if m is not None:
+                total += (m - p.avg_price) * p.qty
+        return total
+
+    def day_loss(self) -> float:
+        return max(0.0, -(self.realized + self.unrealized()))
+
+    def _pending_entries(self) -> int:
+        return sum(1 for o in self.broker.open_orders.values() if o.side == "BUY")
+
+    def _pending_sell_qty(self, token: int) -> int:
+        return sum(o.qty for o in self.broker.open_orders.values()
+                   if o.side == "SELL" and o.contract.token == token)
+
+    def _exit_levels(self, entry: float) -> tuple[float | None, float | None]:
+        s, t = self.s, self.s.tick_size
+        stop = target = None
+        if s.stop_loss_points is not None:
+            stop = entry - s.stop_loss_points
+        elif s.stop_loss_pct is not None:
+            stop = entry * (1 - s.stop_loss_pct / 100)
+        if s.target_points is not None:
+            target = entry + s.target_points
+        elif s.target_pct is not None:
+            target = entry * (1 + s.target_pct / 100)
+        return (round_to_tick(max(stop, t), t, up=False) if stop is not None else None,
+                round_to_tick(target, t, up=True) if target is not None else None)
+
+    # ---- taps --------------------------------------------------------------
+    def tap(self, action: str, option_type: str) -> dict:
+        """action BUY or SELL, option_type CE or PE (from separate keys)."""
+        with self.lock:
+            self._log("tap", action=action, option_type=option_type)
+            if option_type not in ("CE", "PE") or action not in ("BUY", "SELL"):
+                return self._refuse("Unknown key")
+            return self._buy(option_type) if action == "BUY" else self._sell(option_type, "tap")
+
+    def _buy(self, opt: str) -> dict:
+        spot = self.spot()
+        if spot is None:
+            return self._refuse("No live Nifty price yet")
+        try:
+            exp = self.expiry()
+            c = self.chain.atm(exp, spot, opt)
+            verify_type(c, opt)
+            lot = self.chain.lot_size(exp)
+            if lot != self.s.expected_lot_size:
+                self._event("warn", f"Kite lot size is {lot}, settings expected {self.s.expected_lot_size}. Using {lot}.")
+            qty = self.s.lots_per_tap * lot
+            q = self.quotes.get(c.token)
+            self.risk.check_entry(contract=c, qty=qty, quote=q,
+                                  open_positions=len(self.positions) + self._pending_entries(),
+                                  day_loss=self.day_loss(), now=self.clock())
+            price = limit_price("BUY", q.bid, q.ask, q.ltp, c.tick_size,
+                                self.s.limit_offset_ticks, self.s.price_band_pct)
+        except (Refused, PriceRejected, ContractTypeMismatch, ValueError) as e:
+            return self._refuse(str(e), option_type=opt)
+        return self._send(c, "BUY", qty, price, "tap", ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
+
+    def _sell(self, opt: str, reason: str) -> dict:
+        held = [p for p in self.positions.values() if p.contract.option_type == opt]
+        if not held:
+            kind = "CALL" if opt == "CE" else "PUT"
+            return self._refuse(f"No open {kind} position to sell (this tool never sells short)")
+        p = held[-1]
+        free = p.qty - self._pending_sell_qty(p.contract.token)
+        qty = min(free, self.s.lots_per_tap * p.contract.lot_size)
+        if qty <= 0:
+            return self._refuse("A sell order for this position is already working")
+        q = self.quotes.get(p.contract.token)
+        try:
+            verify_type(p.contract, opt)
+            self.risk.check_exit(option_type=opt, quote=q)
+            price = limit_price("SELL", q.bid, q.ask, q.ltp, p.contract.tick_size,
+                                self.s.limit_offset_ticks, self.s.price_band_pct)
+        except (Refused, PriceRejected, ContractTypeMismatch) as e:
+            return self._refuse(str(e), option_type=opt)
+        return self._send(p.contract, "SELL", qty, price, reason, ltp=q.ltp, bid=q.bid, ask=q.ask)
+
+    def _forced_exit(self, p: Position, reason: str) -> Order | None:
+        """Exit for stop-loss, target, kill switch, auto-sell: no band check, must go."""
+        free = p.qty - self._pending_sell_qty(p.contract.token)
+        if free <= 0:
+            return None
+        q = self.quotes.get(p.contract.token)
+        ref = (q.bid or q.ltp) if q else p.avg_price
+        price = round_to_tick(max(ref - 2 * p.contract.tick_size, p.contract.tick_size),
+                              p.contract.tick_size, up=False)
+        res = self._send(p.contract, "SELL", free, price, reason,
+                         ltp=q.ltp if q else None, bid=q.bid if q else None)
+        return res.get("order")
+
+    def _send(self, c: Contract, side: str, qty: int, price: float, reason: str, **ctx) -> dict:
+        o = self.broker.place(c, side, qty, price, reason)
+        self._log("order", order_id=o.order_id, side=side, symbol=c.tradingsymbol, qty=qty,
+                  limit=price, reason=reason, kite_params=o.params, **ctx)
+        verb = "Buy" if side == "BUY" else "Sell"
+        lots = qty // c.lot_size
+        self._event("order", f"{'[PRACTICE] ' if self.s.dry_run else ''}{verb} {lots} lot "
+                             f"{c.label} limit ₹{price:.2f} ({reason})")
+        if o.status == "COMPLETE":
+            self._on_fill(o)
+        else:
+            self._last_reprice[o.order_id] = time.monotonic()
+        return {"ok": True, "order": o, "order_id": o.order_id, "status": o.status}
+
+    def _on_fill(self, o: Order) -> None:
+        c, px = o.contract, o.fill_price
+        lots = o.qty // c.lot_size
+        self._log("fill", order_id=o.order_id, side=o.side, symbol=c.tradingsymbol, qty=o.qty,
+                  price=px, limit=o.limit, slippage_vs_limit=round(px - o.limit, 2))
+        if o.side == "BUY":
+            p = self.positions.get(c.token)
+            if p:
+                p.avg_price = (p.avg_price * p.qty + px * o.qty) / (p.qty + o.qty)
+                p.qty += o.qty
+            else:
+                p = self.positions[c.token] = Position(c, o.qty, px)
+            p.stop, p.target = self._exit_levels(p.avg_price)
+            self._event("fill", f"Bought {lots} lot {c.label}, at ₹{px:.2f}")
+        else:
+            p = self.positions[c.token]
+            pnl = (px - p.avg_price) * o.qty
+            self.realized += pnl
+            p.qty -= o.qty
+            if p.qty <= 0:
+                del self.positions[c.token]
+            self._event("fill", f"Sold {lots} lot {c.label}, at ₹{px:.2f} "
+                                f"({'profit' if pnl >= 0 else 'loss'} ₹{abs(pnl):,.2f})")
+
+    # ---- kill switch and monitor -------------------------------------------
+    def kill_switch(self) -> dict:
+        with self.lock:
+            self._log("kill_switch")
+            for oid, o in list(self.broker.open_orders.items()):
+                if o.side == "BUY":
+                    self.broker.cancel(oid)
+                    self._event("order", f"Cancelled unfilled buy {o.contract.label}")
+            for p in list(self.positions.values()):
+                self._forced_exit(p, "kill switch")
+            self._event("warn", "Kill switch pressed: cancelled open buys and exiting all positions")
+            return {"ok": True}
+
+    def monitor(self) -> None:
+        """Run every ~0.5s: fills, stop-loss/target, loss limits, re-pricing exits."""
+        with self.lock:
+            for o in self.broker.poll():
+                self._on_fill(o)
+            # stop-loss and target
+            for p in list(self.positions.values()):
+                m = self.mark(p.contract.token)
+                if m is None:
+                    continue
+                if p.stop is not None and m <= p.stop:
+                    self._event("warn", f"Stop-loss hit on {p.contract.label} (₹{m:.2f} ≤ ₹{p.stop:.2f})")
+                    self._forced_exit(p, "stop-loss")
+                elif p.target is not None and m >= p.target:
+                    self._event("info", f"Target hit on {p.contract.label} (₹{m:.2f} ≥ ₹{p.target:.2f})")
+                    self._forced_exit(p, "target")
+            # day loss
+            for kind, msg in self.risk.evaluate(self.day_loss()):
+                self._event("danger" if kind == "squareoff" else "warn", msg)
+                if kind == "squareoff":
+                    for oid, o in list(self.broker.open_orders.items()):
+                        if o.side == "BUY":
+                            self.broker.cancel(oid)
+                    for p in list(self.positions.values()):
+                        self._forced_exit(p, "auto-sell")
+            # re-price working exits every second until filled
+            now = time.monotonic()
+            for oid, o in list(self.broker.open_orders.items()):
+                if o.side == "SELL" and now - self._last_reprice.get(oid, 0) >= 1.0:
+                    q = self.quotes.get(o.contract.token)
+                    if q and q.bid:
+                        t = o.contract.tick_size
+                        new = round_to_tick(max(q.bid - 2 * t, t), t, up=False)
+                        if new != o.limit:
+                            self.broker.modify(oid, new)
+                            self._log("modify", order_id=oid, limit=new)
+                    self._last_reprice[oid] = now
+            for o in self.broker.poll():
+                self._on_fill(o)
+
+    # ---- state for the screen ----------------------------------------------
+    def state(self) -> dict:
+        with self.lock:
+            now = self.clock()
+            spot = self.spot()
+            try:
+                exp = self.expiry()
+                lot = self.chain.lot_size(exp)
+            except ValueError:
+                exp, lot = None, None
+            atm = {}
+            if spot is not None and exp:
+                for opt in ("CE", "PE"):
+                    c = self.chain.atm(exp, spot, opt)
+                    q = self.quotes.get(c.token)
+                    atm[opt] = {"label": c.label, "symbol": c.tradingsymbol, "strike": c.strike,
+                                "ltp": q.ltp if q else None, "bid": q.bid if q else None,
+                                "ask": q.ask if q else None}
+            cols = {"CE": [], "PE": []}
+            for p in self.positions.values():
+                m = self.mark(p.contract.token)
+                cols[p.contract.option_type].append({
+                    "label": p.contract.label, "qty": p.qty, "lots": p.qty // p.contract.lot_size,
+                    "avg": p.avg_price, "mark": m, "stop": p.stop, "target": p.target,
+                    "pnl": round((m - p.avg_price) * p.qty, 2) if m is not None else None})
+            q_idx = self.quotes.get(self.s.index_token)
+            banners = []
+            if exp and exp == now.date():
+                banners.append(f"Expiry day. New entries stop at {self.s.expiry_day_cutoff:%H:%M}.")
+            if not self.cal.is_open(now):
+                if self.cal.is_trading_day(now.date()):
+                    banners.append("Market closed right now. View only.")
+                else:
+                    banners.append(f"Market closed today. Next trading day "
+                                   f"{self.cal.next_trading_day(now.date()):%a %d %b}. View only.")
+            w = self.cal.holiday_list_warning(now.date())
+            if w:
+                banners.append(w)
+            if self.s.stop_loss_points is None and self.s.stop_loss_pct is None:
+                banners.append("No stop-loss set. Set stop_loss_points in config.toml.")
+            return {
+                "mode": "PRACTICE" if self.s.dry_run else "LIVE",
+                "now": now.strftime("%a %d %b %H:%M:%S"),
+                "market_open": self.cal.is_open(now),
+                "spot": spot, "price_age": round(time.time() - q_idx.ts, 1) if q_idx else None,
+                "expiry": exp.strftime("%a %d %b") if exp else None,
+                "days_left": self.cal.trading_days_left(now.date(), exp) if exp else None,
+                "lot_size": lot, "lots_per_tap": self.s.lots_per_tap, "atm": atm,
+                "positions": cols, "realized": round(self.realized, 2),
+                "unrealized": round(self.unrealized(), 2), "day_loss": round(self.day_loss(), 2),
+                "limits": {"daily_loss_limit": self.s.daily_loss_limit,
+                           "warn_levels": self.s.warn_levels,
+                           "auto_squareoff_loss": self.s.auto_squareoff_loss,
+                           "capital": self.s.capital},
+                "entries_blocked": self.risk.entries_blocked_reason, "halted": self.risk.halted,
+                "banners": banners, "events": self.events[-40:][::-1],
+                "open_orders": [{"id": o.order_id, "side": o.side, "label": o.contract.label,
+                                 "qty": o.qty, "limit": o.limit, "reason": o.reason}
+                                for o in self.broker.open_orders.values()],
+            }

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One-tap Nifty</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ce:#1565c0; --ce-bg:#e3effc; --pe:#c2410c; --pe-bg:#fdeee6; --ink:#1b1f24; --muted:#5f6b76;
+          --line:#d8dde3; --warn:#a15c00; --danger:#b00020; --ok:#1b7f3b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#f6f7f9; }
+  header { display:flex; gap:18px; align-items:center; flex-wrap:wrap; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); }
+  .mode { font-weight:700; padding:3px 10px; border-radius:4px; }
+  .mode.PRACTICE { background:#fff4cc; color:#6b4f00; }
+  .mode.LIVE { background:var(--danger); color:#fff; }
+  .stat b { font-variant-numeric:tabular-nums; }
+  main { padding:16px; display:grid; gap:16px; max-width:1100px; margin:auto; }
+  .banner { padding:8px 12px; border-radius:6px; background:#fff4cc; border:1px solid #f0d77a; }
+  .banner.danger { background:#fde7ea; border-color:#f3a5b0; color:var(--danger); font-weight:600; }
+  .sides { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .side { background:#fff; border:1px solid var(--line); border-top:6px solid; border-radius:8px; padding:14px; }
+  .side.CE { border-top-color:var(--ce); } .side.PE { border-top-color:var(--pe); }
+  .side h2 { margin:0 0 4px; font-size:20px; }
+  .CE h2 { color:var(--ce); } .PE h2 { color:var(--pe); }
+  .quote { color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:10px; }
+  .btns { display:flex; gap:10px; }
+  button { font:inherit; font-weight:700; border-radius:6px; padding:12px 14px; cursor:pointer; flex:1; border:2px solid; }
+  .CE .buy { background:var(--ce); border-color:var(--ce); color:#fff; }
+  .CE .sell { background:var(--ce-bg); border-color:var(--ce); color:var(--ce); }
+  .PE .buy { background:var(--pe); border-color:var(--pe); color:#fff; }
+  .PE .sell { background:var(--pe-bg); border-color:var(--pe); color:var(--pe); }
+  kbd { display:inline-block; min-width:1.6em; padding:0 4px; border-radius:3px; background:rgba(0,0,0,.15); font-family:ui-monospace, monospace; }
+  .kill { background:#fff; border-color:var(--danger); color:var(--danger); flex:none; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; margin-top:12px; }
+  td, th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); font-size:14px; }
+  .pos { color:var(--ok); } .neg { color:var(--danger); }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px; }
+  .events { max-height:260px; overflow:auto; font-size:14px; }
+  .events div { padding:3px 0; border-bottom:1px dashed #eceff2; }
+  .refused { color:var(--danger); } .fill { color:var(--ok); font-weight:600; } .warn { color:var(--warn); font-weight:600; }
+  .danger { color:var(--danger); font-weight:700; }
+  .meter { height:10px; background:#eceff2; border-radius:5px; position:relative; margin:8px 0 4px; }
+  .meter i { position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:var(--warn); }
+  .meter s { position:absolute; top:-3px; bottom:-3px; width:2px; background:#555; }
+  #flash { position:fixed; right:16px; bottom:16px; padding:10px 14px; border-radius:6px; background:#222; color:#fff; display:none; max-width:420px; }
+  .login { text-align:center; padding:60px 16px; }
+  .login a { display:inline-block; padding:12px 20px; background:#387ed1; color:#fff; border-radius:6px; text-decoration:none; font-weight:700; }
+</style>
+</head>
+<body>
+<header>
+  <span id="mode" class="mode PRACTICE">PRACTICE</span>
+  <span class="stat">Nifty 50 <b id="spot">–</b></span>
+  <span class="stat" id="expiry">Expiry –</span>
+  <span class="stat">Lots per tap <b id="lots">–</b></span>
+  <span class="stat">Today <b id="pnl">–</b></span>
+  <span class="stat" id="user"></span>
+  <span class="stat" id="clock"></span>
+</header>
+<main id="app">
+  <div class="login" id="login" hidden>
+    <p>Log in with Kite to load today's Nifty contracts and live prices.</p>
+    <a href="/login">Log in with Kite</a>
+    <p style="color:#5f6b76">Or start with <code>python -m autotrade --sim</code> to practise on made-up prices.</p>
+  </div>
+  <div id="banners"></div>
+  <div class="sides" id="sides" hidden>
+    <section class="side CE">
+      <h2>CALL (CE) <span id="ce-strike"></span></h2>
+      <div class="quote" id="ce-quote">–</div>
+      <div class="btns">
+        <button class="buy" data-a="BUY" data-o="CE">BUY CALL <kbd>1</kbd></button>
+        <button class="sell" data-a="SELL" data-o="CE">SELL CALL <kbd>3</kbd></button>
+      </div>
+      <table><thead><tr><th>Open CALLS</th><th>Lots</th><th>Avg</th><th>Now</th><th>SL / Tgt</th><th>P&amp;L</th></tr></thead><tbody id="ce-pos"></tbody></table>
+    </section>
+    <section class="side PE">
+      <h2>PUT (PE) <span id="pe-strike"></span></h2>
+      <div class="quote" id="pe-quote">–</div>
+      <div class="btns">
+        <button class="buy" data-a="BUY" data-o="PE">BUY PUT <kbd>7</kbd></button>
+        <button class="sell" data-a="SELL" data-o="PE">SELL PUT <kbd>9</kbd></button>
+      </div>
+      <table><thead><tr><th>Open PUTS</th><th>Lots</th><th>Avg</th><th>Now</th><th>SL / Tgt</th><th>P&amp;L</th></tr></thead><tbody id="pe-pos"></tbody></table>
+    </section>
+  </div>
+  <div class="card" id="riskcard" hidden>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap">
+      <div><b>Today's loss</b> <span id="loss">₹0</span> of ₹<span id="sq"></span> auto-sell
+        · daily limit on new trades ₹<span id="dl"></span></div>
+      <button class="kill" id="kill">KILL SWITCH: exit everything <kbd>Shift+K</kbd></button>
+    </div>
+    <div class="meter" id="meter"><i id="bar"></i></div>
+  </div>
+  <div class="card" id="logcard" hidden><b>Activity</b><div class="events" id="events"></div></div>
+</main>
+<div id="flash"></div>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = id => document.getElementById(id);
+const rs = n => n == null ? "–" : "₹" + Number(n).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+let busy = false;
+
+function flash(msg, bad) {
+  const f = $("flash"); f.textContent = msg; f.style.background = bad ? "#b00020" : "#1b7f3b";
+  f.style.display = "block"; clearTimeout(f._t); f._t = setTimeout(() => f.style.display = "none", 3500);
+}
+
+async function tap(action, opt) {
+  if (busy) return;               // the tap's own request is still running
+  busy = true;
+  try {
+    const r = await fetch(`/api/tap/${action}/${opt}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+    const j = await r.json();
+    if (j.ok) flash(`${action} ${opt === "CE" ? "CALL" : "PUT"}: order ${j.order_id} ${j.status}`, false);
+    else flash(j.error || j.detail || "Refused", true);
+  } catch (e) { flash("Could not reach the app", true); }
+  finally { busy = false; refresh(); }
+}
+
+async function kill() {
+  const r = await fetch("/api/kill", {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+  flash(r.ok ? "Kill switch: exiting everything" : "Kill switch failed", !r.ok);
+  refresh();
+}
+
+document.querySelectorAll("button[data-a]").forEach(b => b.addEventListener("click", () => tap(b.dataset.a, b.dataset.o)));
+$("kill").addEventListener("click", kill);
+document.addEventListener("keydown", e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const map = {"1": ["BUY", "CE"], "3": ["SELL", "CE"], "7": ["BUY", "PE"], "9": ["SELL", "PE"]};
+  const k = e.code.startsWith("Numpad") ? e.code.slice(6) : e.key;
+  if (map[k]) { e.preventDefault(); tap(...map[k]); }
+  else if (e.key === "K" && e.shiftKey) { e.preventDefault(); kill(); }
+});
+
+function posRows(list) {
+  if (!list.length) return '<tr><td colspan="6" style="color:#5f6b76">None</td></tr>';
+  return list.map(p => {
+    const cls = p.pnl == null ? "" : p.pnl >= 0 ? "pos" : "neg";
+    const td = (v) => { const c = document.createElement("td"); c.textContent = v; return c.outerHTML; };
+    return "<tr>" + td(p.label) + td(p.lots) + td(rs(p.avg)) + td(rs(p.mark)) +
+      td((p.stop ? rs(p.stop) : "not set") + " / " + (p.target ? rs(p.target) : "not set")) +
+      `<td class="${cls}">${rs(p.pnl)}</td></tr>`;
+  }).join("");
+}
+
+async function refresh() {
+  let s;
+  try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
+  $("mode").textContent = s.mode; $("mode").className = "mode " + s.mode;
+  $("login").hidden = s.logged_in;
+  ["sides", "riskcard", "logcard"].forEach(id => $(id).hidden = !s.logged_in);
+  if (!s.logged_in) return;
+  $("user").textContent = s.user || "";
+  $("clock").textContent = s.now + (s.market_open ? " · market open" : " · market closed");
+  $("spot").textContent = s.spot == null ? "–" : s.spot.toFixed(2) + (s.price_age > 2 ? ` (${s.price_age}s old)` : "");
+  $("expiry").textContent = s.expiry ? `Expiry ${s.expiry}, ${s.days_left} trading day${s.days_left === 1 ? "" : "s"} left` : "Expiry –";
+  $("lots").textContent = `${s.lots_per_tap} × ${s.lot_size}`;
+  const total = s.realized + s.unrealized;
+  $("pnl").textContent = rs(total); $("pnl").className = total >= 0 ? "pos" : "neg";
+  for (const o of ["CE", "PE"]) {
+    const a = s.atm[o], l = o.toLowerCase();
+    $(l + "-strike").textContent = a ? a.strike : "";
+    $(l + "-quote").textContent = a ? `${a.symbol} · bid ${rs(a.bid)} · offer ${rs(a.ask)} · last ${rs(a.ltp)}` : "Waiting for prices";
+    $(l + "-pos").innerHTML = posRows(s.positions[o]);
+  }
+  const L = s.limits;
+  $("loss").textContent = rs(s.day_loss); $("sq").textContent = L.auto_squareoff_loss.toLocaleString("en-IN");
+  $("dl").textContent = L.daily_loss_limit.toLocaleString("en-IN");
+  $("bar").style.width = Math.min(100, s.day_loss / L.auto_squareoff_loss * 100) + "%";
+  const m = $("meter"); m.querySelectorAll("s").forEach(x => x.remove());
+  [L.daily_loss_limit, ...L.warn_levels].forEach(v => { const t = document.createElement("s"); t.style.left = (v / L.auto_squareoff_loss * 100) + "%"; m.appendChild(t); });
+  const b = $("banners"); b.innerHTML = "";
+  const add = (t, cls) => { const d = document.createElement("div"); d.className = "banner " + (cls || ""); d.textContent = t; b.appendChild(d); };
+  if (s.halted) add("Auto-sell fired. All positions are being sold and new entries are blocked for today.", "danger");
+  else if (s.entries_blocked) add(s.entries_blocked, "danger");
+  if (s.sim) add("Simulated prices. Nothing here is real.");
+  s.banners.forEach(t => add(t));
+  const ev = $("events"); ev.innerHTML = "";
+  s.events.forEach(e => { const d = document.createElement("div"); d.className = e.level; d.textContent = `${e.t}  ${e.msg}`; ev.appendChild(d); });
+}
+setInterval(refresh, 400); refresh();
+</script>
+</body>
+</html>

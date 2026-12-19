@@ -1,0 +1,243 @@
+import json
+import time
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from autotrade.broker import DryRunBroker
+from autotrade.config import Settings, validate
+from autotrade.engine import Engine
+from autotrade.instruments import ContractTypeMismatch, OptionChain, verify_type
+from autotrade.market import QuoteStore, make_sim_chain
+from autotrade.market_calendar import IST, MarketCalendar
+from autotrade.pricing import PriceRejected, limit_price
+
+MON = date(2026, 12, 21)   # a Monday; expiry Tue 22 Dec
+TUE = date(2026, 12, 22)
+
+
+class Clock:
+    def __init__(self, dt):
+        self.dt = dt
+
+    def __call__(self):
+        return self.dt
+
+
+def make(tmp_path, at=datetime(2026, 12, 21, 10, 0, tzinfo=IST), spot=24010.0, **overrides):
+    s = Settings(log_dir=str(tmp_path), holidays=[date(2026, 12, 25), date(2027, 1, 26)], **overrides)
+    validate(s)
+    chain = OptionChain(make_sim_chain(MON, spot=24000))
+    q = QuoteStore()
+    q.update(s.index_token, spot, None, None)
+    eng = Engine(s, chain, q, DryRunBroker(q), clock=Clock(at))
+    return eng, q, chain
+
+
+def quote(q, c, ltp, spread=0.5):
+    q.update(c.token, ltp, ltp - spread, ltp + spread)
+
+
+def test_atm_and_expiry(tmp_path):
+    eng, q, chain = make(tmp_path)
+    assert eng.expiry() == TUE
+    assert chain.atm_strike(TUE, 24010) == 24000
+    assert chain.atm_strike(TUE, 24030) == 24050
+    assert chain.atm(TUE, 24010, "PE").option_type == "PE"
+    assert chain.lot_size(TUE) == 65
+    # after expiry passes it moves on by itself
+    assert chain.current_expiry(TUE + timedelta(days=1)) == date(2026, 12, 29)
+
+
+def test_contract_type_check():
+    chain = OptionChain(make_sim_chain(MON))
+    ce = chain.atm(TUE, 24000, "CE")
+    with pytest.raises(ContractTypeMismatch):
+        verify_type(ce, "PE")
+
+
+def test_limit_pricing_and_band():
+    assert limit_price("BUY", 99.5, 100.0, 100.0, 0.05, 1, 3) == 100.05
+    assert limit_price("SELL", 99.5, 100.0, 100.0, 0.05, 1, 3) == 99.45
+    with pytest.raises(PriceRejected):
+        limit_price("BUY", 90, 104, 100, 0.05, 1, 3)  # 4.05% above last
+    with pytest.raises(PriceRejected):
+        limit_price("BUY", 99, None, 100, 0.05, 1, 3)
+
+
+def test_buy_ce_dry_run_logs_and_fills(tmp_path):
+    eng, q, chain = make(tmp_path)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    r = eng.tap("BUY", "CE")
+    assert r["ok"], r
+    o = r["order"]
+    assert o.order_id.startswith("DRY-")
+    assert o.params == {"variety": "regular", "exchange": "NFO", "tradingsymbol": ce.tradingsymbol,
+                        "transaction_type": "BUY", "quantity": 65, "product": "MIS",
+                        "order_type": "LIMIT", "price": 120.55, "validity": "DAY"}
+    assert eng.positions[ce.token].qty == 65
+    assert eng.positions[ce.token].avg_price == 120.5
+    kinds = [json.loads(l)["kind"] for l in eng.log_path.read_text().splitlines()]
+    assert "order" in kinds and "fill" in kinds
+    assert any("Bought 1 lot NIFTY 24000 CALL, expiry 22 Dec, at ₹120.50" in e["msg"] for e in eng.events)
+
+
+def test_buy_pe_uses_put(tmp_path):
+    eng, q, chain = make(tmp_path)
+    pe = chain.atm(TUE, 24010, "PE")
+    quote(q, pe, 100.0)
+    r = eng.tap("BUY", "PE")
+    assert r["ok"] and r["order"].contract.option_type == "PE"
+
+
+def test_sell_closes_and_never_shorts(tmp_path):
+    eng, q, chain = make(tmp_path)
+    r = eng.tap("SELL", "CE")
+    assert not r["ok"] and "never sells short" in r["error"]
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    eng.tap("BUY", "CE")
+    quote(q, ce, 130.0)
+    eng.risk._last_tap.clear()
+    r = eng.tap("SELL", "CE")
+    assert r["ok"] and not eng.positions
+    assert eng.realized == pytest.approx((129.5 - 120.5) * 65)
+
+
+def test_max_lots_and_positions(tmp_path):
+    with pytest.raises(ValueError):
+        validate(Settings(lots_per_tap=2, max_lots_per_order=1))
+    eng, q, chain = make(tmp_path, max_open_positions=1)
+    ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
+    quote(q, ce, 120.0); quote(q, pe, 100.0)
+    assert eng.tap("BUY", "CE")["ok"]
+    r = eng.tap("BUY", "PE")
+    assert not r["ok"] and "open positions" in r["error"]
+
+
+def test_double_tap_and_rate(tmp_path):
+    eng, q, chain = make(tmp_path, max_open_positions=5)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    assert eng.tap("BUY", "CE")["ok"]
+    r = eng.tap("BUY", "CE")
+    assert not r["ok"] and "double-tap" in r["error"]
+
+
+def test_stale_prices_refused(tmp_path):
+    eng, q, chain = make(tmp_path)
+    ce = chain.atm(TUE, 24010, "CE")
+    q.update(ce.token, 120, 119.5, 120.5, ts=time.time() - 5)
+    r = eng.tap("BUY", "CE")
+    assert not r["ok"] and "old" in r["error"]
+
+
+def test_market_closed_and_holiday(tmp_path):
+    eng, q, chain = make(tmp_path, at=datetime(2026, 12, 25, 10, 0, tzinfo=IST))
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    # 25 Dec is a holiday; contracts for 22 Dec have expired so pick 29 Dec chain
+    r = eng.tap("BUY", "CE")
+    assert not r["ok"] and "Market is closed today. Next trading day: Mon 28 Dec" in r["error"]
+    eng2, q2, chain2 = make(tmp_path, at=datetime(2026, 12, 21, 8, 0, tzinfo=IST))
+    quote(q2, chain2.atm(TUE, 24010, "CE"), 120.0)
+    assert "closed right now" in eng2.tap("BUY", "CE")["error"]
+
+
+def test_expiry_day_cutoff(tmp_path):
+    eng, q, chain = make(tmp_path, at=datetime(2026, 12, 22, 15, 5, tzinfo=IST))
+    quote(q, chain.atm(TUE, 24010, "CE"), 120.0)
+    r = eng.tap("BUY", "CE")
+    assert not r["ok"] and "Expiry day" in r["error"]
+    assert any("Expiry day" in b for b in eng.state()["banners"])
+
+
+def test_calendar_days_left_and_holiday_warning():
+    cal = MarketCalendar(Settings(holidays=[date(2026, 12, 25)]))
+    assert cal.trading_days_left(MON, TUE) == 1
+    assert "2027" in cal.holiday_list_warning(date(2026, 12, 19))
+    assert cal.next_trading_day(date(2026, 12, 24)) == date(2026, 12, 28)
+
+
+def test_stop_loss_and_target(tmp_path):
+    eng, q, chain = make(tmp_path, stop_loss_points=10, target_points=20, max_open_positions=5)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    eng.tap("BUY", "CE")
+    p = eng.positions[ce.token]
+    assert (p.stop, p.target) == (110.5, 140.5)
+    quote(q, ce, 110.0)          # bid 109.5 <= stop
+    eng.monitor()
+    assert not eng.positions
+    assert eng.realized < 0
+
+
+def test_no_stop_loss_by_default(tmp_path):
+    eng, q, chain = make(tmp_path)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    eng.tap("BUY", "CE")
+    assert eng.positions[ce.token].stop is None
+    assert any("No stop-loss set" in b for b in eng.state()["banners"])
+
+
+def _lose(eng, q, chain, loss_per_unit, opt="CE"):
+    c = chain.atm(TUE, 24010, opt)
+    quote(q, c, 500.0)
+    assert eng.tap("BUY", opt)["ok"]
+    quote(q, c, 500.0 - loss_per_unit)
+    eng.monitor()
+    return c
+
+
+def test_daily_loss_limit_blocks_new_entries(tmp_path):
+    # small limits so one 65-unit position can trip them
+    eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000,
+                         warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5)
+    _lose(eng, q, chain, 20)    # (500.5 - 479.5) * 65 = 1365 loss
+    assert eng.risk.entries_blocked_reason
+    pe = chain.atm(TUE, 24010, "PE")
+    quote(q, pe, 100.0)
+    r = eng.tap("BUY", "PE")
+    assert not r["ok"] and "Daily loss limit" in r["error"]
+    assert eng.positions  # existing position is kept, only new entries blocked
+
+
+def test_warnings_and_auto_squareoff(tmp_path):
+    eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000,
+                         warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5)
+    c = _lose(eng, q, chain, 35)   # ~2340 loss -> first warning
+    warns = [e for e in eng.events if e["level"] == "warn" and "Warning" in e["msg"]]
+    assert len(warns) == 1
+    quote(q, c, 370.0)             # ~8515 loss -> auto-sell
+    eng.monitor()
+    assert eng.risk.halted
+    assert not eng.positions       # everything sold
+    assert any(e["level"] == "danger" for e in eng.events)
+    assert "Auto-sell fired" in eng.tap("BUY", "PE")["error"]
+    eng.monitor()                  # warnings fire once only
+    assert len([e for e in eng.events if "Warning" in e["msg"]]) == 2
+
+
+def test_default_limits_match_plan():
+    s = Settings()
+    assert s.dry_run is True
+    assert (s.capital, s.daily_loss_limit, s.auto_squareoff_loss) == (400_000, 40_000, 320_000)
+    assert s.warn_levels == [120_000, 200_000]
+    assert s.price_band_pct == 3.0 and s.expected_lot_size == 65
+
+
+def test_live_mode_refused(tmp_path):
+    with pytest.raises(RuntimeError):
+        make(tmp_path, dry_run=False)
+
+
+def test_kill_switch(tmp_path):
+    eng, q, chain = make(tmp_path, max_open_positions=5)
+    ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
+    quote(q, ce, 120.0); quote(q, pe, 100.0)
+    eng.tap("BUY", "CE"); eng.tap("BUY", "PE")
+    assert len(eng.positions) == 2
+    eng.kill_switch()
+    assert not eng.positions

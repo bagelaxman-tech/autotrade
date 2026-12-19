@@ -41,6 +41,9 @@ class Settings:
     daily_loss_action: str = "kill"      # "kill": exit everything + stop for the day; "block": only stop new entries
     warn_levels: list[float] = field(default_factory=lambda: [5_000, 7_500])
     auto_squareoff_loss: float = 320_000  # last-resort backstop (80% of capital)
+    # Profit lock: once reached and positions are closed, no new entries today.
+    profit_lock: float | None = 20_000
+    profit_lock_mode: str = "day"        # "day": today's booked profit; "trade": one closed trade's profit
 
     # --- Per-order guards ---------------------------------------------------
     max_lots_per_order: int = 1
@@ -106,6 +109,8 @@ def validate(s: Settings) -> None:
         raise ValueError("Need 0 < daily_loss_limit <= auto_squareoff_loss <= capital")
     if s.daily_loss_action not in ("kill", "block"):
         raise ValueError('daily_loss_action must be "kill" or "block"')
+    if s.profit_lock_mode not in ("day", "trade"):
+        raise ValueError('profit_lock_mode must be "day" or "trade"')
     if s.stop_loss_points is not None and s.stop_loss_pct is not None:
         raise ValueError("Set stop_loss_points or stop_loss_pct, not both")
     if s.target_points is not None and s.target_pct is not None:

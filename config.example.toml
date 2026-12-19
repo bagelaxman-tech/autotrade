@@ -17,6 +17,9 @@ daily_loss_action = "kill"    # ..."kill" sells everything and stops trading for
 warn_levels = [5000, 7500]
 auto_squareoff_loss = 320000  # last-resort backstop
 
+profit_lock = 20000           # once this profit is booked and nothing is open,
+profit_lock_mode = "day"      # no new entries today ("day" total or one "trade")
+
 # Stop-loss and target in option premium points (or use *_pct instead).
 # 1 point on 1 lot = ₹65. Comment out to turn off.
 stop_loss_points = 15         # ₹975 per lot

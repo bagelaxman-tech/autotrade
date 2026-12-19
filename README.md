@@ -71,6 +71,9 @@ The day's loss counts booked losses plus open positions marked at the bid.
   orders 2 ticks under the bid, re-priced every second, and trading stops for
   the day. (`daily_loss_action = "block"` would only stop new entries.)
 - ₹3,20,000 (80% of capital) stays as a last-resort backstop.
+- Profit lock: once ₹20,000 profit is booked for the day and every position
+  is closed, new entries are blocked for the rest of the day. Open positions
+  are never closed early because of it.
 - Each entry gets a 15-point stop-loss (₹975 per lot) and a 30-point target
   (₹1,950 per lot). Change or turn off with `stop_loss_points` and
   `target_points` (or the `_pct` versions).

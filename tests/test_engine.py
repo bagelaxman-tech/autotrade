@@ -99,7 +99,7 @@ def test_sell_closes_and_never_shorts(tmp_path):
     quote(q, ce, 120.0)
     eng.tap("BUY", "CE")
     quote(q, ce, 130.0)
-    eng.risk._last_tap.clear()
+    eng.risk._last_tap.clear(); eng.risk._recent.clear()
     r = eng.tap("SELL", "CE")
     assert r["ok"] and not eng.positions
     assert eng.realized == pytest.approx((129.5 - 120.5) * 65)
@@ -229,6 +229,7 @@ def test_default_limits():
     assert s.daily_loss_action == "kill"
     assert s.warn_levels == [5_000, 7_500]
     assert (s.stop_loss_points, s.target_points) == (15, 30)
+    assert (s.profit_lock, s.profit_lock_mode) == (20_000, "day")
     assert s.price_band_pct == 3.0 and s.expected_lot_size == 65
 
 
@@ -263,3 +264,47 @@ def test_daily_limit_fires_kill_switch_by_default(tmp_path):
     r = eng.tap("BUY", "CE")
     assert not r["ok"] and "Kill switch fired" in r["error"]
     assert any("kill switch" in e["msg"] for e in eng.events if e["level"] == "order")
+
+
+def test_profit_lock_day(tmp_path):
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None,
+                         profit_lock=1_000)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    eng.tap("BUY", "CE")
+    quote(q, ce, 140.0)              # +19 * 65 = ₹1,235 open, not yet booked
+    assert eng.profit_locked is None
+    eng.risk._last_tap.clear(); eng.risk._recent.clear()
+    assert eng.tap("SELL", "CE")["ok"]
+    assert eng.profit_locked and "Profit target reached" in eng.profit_locked
+    eng.risk._last_tap.clear(); eng.risk._recent.clear()
+    r = eng.tap("BUY", "PE")
+    assert not r["ok"] and "Profit target reached" in r["error"]
+    assert eng.tap("BUY", "CE")["error"].startswith("Profit target reached")
+
+
+def test_profit_lock_waits_until_flat(tmp_path):
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None,
+                         profit_lock=1_000)
+    ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
+    quote(q, ce, 120.0); quote(q, pe, 100.0)
+    eng.tap("BUY", "CE"); eng.tap("BUY", "PE")
+    quote(q, ce, 140.0)
+    eng.risk._last_tap.clear(); eng.risk._recent.clear()
+    eng.tap("SELL", "CE")            # ₹1,235 booked but the PUT is still open
+    assert eng.profit_locked is None
+    eng.risk._last_tap.clear(); eng.risk._recent.clear()
+    eng.tap("SELL", "PE")            # flat now: booked 1235 - 65 = ₹1,170
+    assert eng.profit_locked
+
+
+def test_profit_lock_trade_mode(tmp_path):
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None,
+                         profit_lock=1_000, profit_lock_mode="trade")
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0); eng.tap("BUY", "CE")
+    quote(q, ce, 130.0); eng.risk._last_tap.clear(); eng.risk._recent.clear(); eng.tap("SELL", "CE")   # ₹585 trade
+    assert eng.profit_locked is None
+    eng.risk._last_tap.clear(); eng.risk._recent.clear(); quote(q, ce, 130.0); eng.tap("BUY", "CE")
+    quote(q, ce, 150.0); eng.risk._last_tap.clear(); eng.risk._recent.clear(); eng.tap("SELL", "CE")   # ₹1,235 trade
+    assert eng.profit_locked and "one trade" in eng.profit_locked

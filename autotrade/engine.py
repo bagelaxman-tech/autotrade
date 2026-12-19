@@ -39,6 +39,9 @@ class Engine:
         self.risk = RiskManager(settings, self.cal)
         self.positions: dict[int, Position] = {}
         self.realized = 0.0
+        self.best_trade = 0.0          # biggest profit from one closed position today
+        self._trade_pnl: dict[int, float] = {}
+        self.profit_locked: str | None = None
         self.events: list[dict] = []
         self.lock = threading.RLock()
         self._last_reprice: dict[str, float] = {}
@@ -89,6 +92,20 @@ class Engine:
     def day_loss(self) -> float:
         return max(0.0, -(self.realized + self.unrealized()))
 
+    def _check_profit_lock(self) -> None:
+        """Lock new entries once the profit target is booked and nothing is open."""
+        lock = self.s.profit_lock
+        if lock is None or self.profit_locked or self.positions:
+            return
+        if self.s.profit_lock_mode == "day" and self.realized >= lock:
+            self.profit_locked = (f"Profit target reached: ₹{self.realized:,.0f} booked today "
+                                  f"(lock at ₹{lock:,.0f}). No new entries for the rest of the day.")
+        elif self.s.profit_lock_mode == "trade" and self.best_trade >= lock:
+            self.profit_locked = (f"Profit target reached: one trade made ₹{self.best_trade:,.0f} "
+                                  f"(lock at ₹{lock:,.0f}). No new entries for the rest of the day.")
+        if self.profit_locked:
+            self._event("info", self.profit_locked)
+
     def _pending_entries(self) -> int:
         return sum(1 for o in self.broker.open_orders.values() if o.side == "BUY")
 
@@ -123,6 +140,9 @@ class Engine:
         spot = self.spot()
         if spot is None:
             return self._refuse("No live Nifty price yet")
+        self._check_profit_lock()
+        if self.profit_locked:
+            return self._refuse(self.profit_locked, option_type=opt)
         try:
             exp = self.expiry()
             c = self.chain.atm(exp, spot, opt)
@@ -206,9 +226,12 @@ class Engine:
             p = self.positions[c.token]
             pnl = (px - p.avg_price) * o.qty
             self.realized += pnl
+            self._trade_pnl[c.token] = self._trade_pnl.get(c.token, 0.0) + pnl
             p.qty -= o.qty
             if p.qty <= 0:
                 del self.positions[c.token]
+                self.best_trade = max(self.best_trade, self._trade_pnl.pop(c.token))
+                self._check_profit_lock()
             self._event("fill", f"Sold {lots} lot {c.label}, at ₹{px:.2f} "
                                 f"({'profit' if pnl >= 0 else 'loss'} ₹{abs(pnl):,.2f})")
 
@@ -321,7 +344,8 @@ class Engine:
                            "warn_levels": self.s.warn_levels,
                            "auto_squareoff_loss": self.s.auto_squareoff_loss,
                            "capital": self.s.capital},
-                "entries_blocked": self.risk.entries_blocked_reason, "halted": self.risk.halted,
+                "entries_blocked": self.risk.entries_blocked_reason or self.profit_locked,
+                "halted": self.risk.halted, "profit_lock": self.s.profit_lock,
                 "banners": banners, "events": self.events[-40:][::-1],
                 "open_orders": [{"id": o.order_id, "side": o.side, "label": o.contract.label,
                                  "qty": o.qty, "limit": o.limit, "reason": o.reason}

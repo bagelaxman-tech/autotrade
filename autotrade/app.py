@@ -18,7 +18,7 @@ from .market_calendar import now_ist
 from .config import Settings, load_credentials, load_settings
 from .engine import Engine
 from .instruments import OptionChain
-from .market import KiteFeed, QuoteStore, SimFeed, make_sim_chain
+from .market import KiteFeed, QuoteStore, make_sim_chain
 
 log = logging.getLogger("autotrade")
 UI = (Path(__file__).parent / "ui.html").read_text()
@@ -37,9 +37,10 @@ class AppState:
         self.user = None
         self.creds = load_credentials()
 
-    def start_engine(self, rows: list[dict]) -> None:
+    def start_engine(self, rows: list[dict], slippage=None) -> None:
         chain = OptionChain(rows, self.s.underlying)
-        self.engine = Engine(self.s, chain, self.quotes, DryRunBroker(self.quotes, self.s.product))
+        broker = DryRunBroker(self.quotes, self.s.product, slippage=slippage)
+        self.engine = Engine(self.s, chain, self.quotes, broker)
         threading.Thread(target=self._loop, daemon=True, name="monitor").start()
 
     def _loop(self) -> None:
@@ -94,11 +95,17 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
         today = now_ist().date()
         # Practice with made-up prices: treat today as open all day.
         settings.special_sessions.setdefault(today.isoformat(), ["00:00", "23:59"])
+        import random
+        from .market_calendar import MarketCalendar
+        from .sim import LiveSim, MarketParams, RealisticMarket, slippage_model
         rows = make_sim_chain(today, lot_size=settings.expected_lot_size)
-        st.start_engine(rows)
-        expiry = st.engine.expiry()
-        st.feed = SimFeed(st.quotes, settings.index_token, st.engine.chain, expiry)
+        chain = OptionChain(rows, settings.underlying)
+        rng = random.Random()
+        mkt = RealisticMarket(chain, chain.current_expiry(today), st.quotes, settings.index_token,
+                              MarketParams(), rng, MarketCalendar(settings).is_trading_day)
+        st.feed = LiveSim(mkt)
         st.feed.start()
+        st.start_engine(rows, slippage=slippage_model(random.Random(), mkt))
         st.user = "Simulated prices (no Kite login)"
 
     @app.get("/", response_class=HTMLResponse)

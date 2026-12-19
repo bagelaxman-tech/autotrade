@@ -39,6 +39,21 @@ python -m autotrade --sim
 
 Open http://127.0.0.1:8765.
 
+The `--sim` screen uses a realistic synthetic market: Nifty-like moves with
+volatility spikes, option prices that decay toward expiry, spreads that widen
+in fast markets, and fills that sometimes slip a tick or two.
+
+### Test whole days in seconds
+
+```bash
+python -m autotrade.scenarios --days 200 --out sim-out
+```
+
+Runs named scenarios (trend day, reversal, falling market and kill switch,
+big day and profit lock, expiry day) plus random days through the real engine,
+and writes `sim-out/results.json`. Latest results:
+[docs/simulation-results.md](docs/simulation-results.md).
+
 ### Practise on real live prices
 
 1. Create a Kite Connect app at https://developers.kite.trade (Connect plan,

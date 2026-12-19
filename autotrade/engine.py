@@ -31,10 +31,12 @@ class Position:
 
 class Engine:
     def __init__(self, settings: Settings, chain: OptionChain, quotes: QuoteStore,
-                 broker: DryRunBroker, clock: Callable[[], datetime] = now_ist):
+                 broker: DryRunBroker, clock: Callable[[], datetime] = now_ist,
+                 wall: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic):
         if not broker.live and not settings.dry_run:
             raise RuntimeError("Live mode needs the static-IP relay (build phase 4). Not in this build.")
         self.s, self.chain, self.quotes, self.broker, self.clock = settings, chain, quotes, broker, clock
+        self.wall, self.mono = wall, mono  # injectable so simulations can run faster than real time
         self.cal = MarketCalendar(settings)
         self.risk = RiskManager(settings, self.cal)
         self.positions: dict[int, Position] = {}
@@ -154,7 +156,8 @@ class Engine:
             q = self.quotes.get(c.token)
             self.risk.check_entry(contract=c, qty=qty, quote=q,
                                   open_positions=len(self.positions) + self._pending_entries(),
-                                  day_loss=self.day_loss(), now=self.clock())
+                                  day_loss=self.day_loss(), now=self.clock(),
+                                  wall=self.wall(), mono=self.mono())
             price = limit_price("BUY", q.bid, q.ask, q.ltp, c.tick_size,
                                 self.s.limit_offset_ticks, self.s.price_band_pct)
         except (Refused, PriceRejected, ContractTypeMismatch, ValueError) as e:
@@ -174,7 +177,7 @@ class Engine:
         q = self.quotes.get(p.contract.token)
         try:
             verify_type(p.contract, opt)
-            self.risk.check_exit(option_type=opt, quote=q)
+            self.risk.check_exit(option_type=opt, quote=q, wall=self.wall(), mono=self.mono())
             price = limit_price("SELL", q.bid, q.ask, q.ltp, p.contract.tick_size,
                                 self.s.limit_offset_ticks, self.s.price_band_pct)
         except (Refused, PriceRejected, ContractTypeMismatch) as e:
@@ -205,7 +208,7 @@ class Engine:
         if o.status == "COMPLETE":
             self._on_fill(o)
         else:
-            self._last_reprice[o.order_id] = time.monotonic()
+            self._last_reprice[o.order_id] = self.mono()
         return {"ok": True, "order": o, "order_id": o.order_id, "status": o.status}
 
     def _on_fill(self, o: Order) -> None:
@@ -275,7 +278,7 @@ class Engine:
                     for p in list(self.positions.values()):
                         self._forced_exit(p, why)
             # re-price working exits every second until filled
-            now = time.monotonic()
+            now = self.mono()
             for oid, o in list(self.broker.open_orders.items()):
                 if o.side == "SELL" and now - self._last_reprice.get(oid, 0) >= 1.0:
                     q = self.quotes.get(o.contract.token)
@@ -333,7 +336,7 @@ class Engine:
                 "mode": "PRACTICE" if self.s.dry_run else "LIVE",
                 "now": now.strftime("%a %d %b %H:%M:%S"),
                 "market_open": self.cal.is_open(now),
-                "spot": spot, "price_age": round(time.time() - q_idx.ts, 1) if q_idx else None,
+                "spot": spot, "price_age": round(self.wall() - q_idx.ts, 1) if q_idx else None,
                 "expiry": exp.strftime("%a %d %b") if exp else None,
                 "days_left": self.cal.trading_days_left(now.date(), exp) if exp else None,
                 "lot_size": lot, "lots_per_tap": self.s.lots_per_tap, "atm": atm,

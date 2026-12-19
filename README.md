@@ -81,6 +81,12 @@ The day's loss counts booked losses plus open positions marked at the bid.
 Every tap, order, fill and refusal is written to `logs/YYYY-MM-DD.jsonl`,
 including the exact `kite.place_order` parameters.
 
+## Android app
+
+An Android remote control for this server lives in `android/`. Because Kite
+only takes orders from a registered static IP, the server runs on a Mumbai
+VPS and the phone talks to it over HTTPS. See [docs/ANDROID.md](docs/ANDROID.md).
+
 ## Tests
 
 ```bash
@@ -92,7 +98,7 @@ pytest
 
 - Mumbai static-IP relay and live order placement (phases 4 and 5).
 - Running auto-sell on the server so it survives the laptop sleeping.
-- Phone alerts, margin check, unfilled-entry handling, slippage report.
+- Closed-app push alerts, margin check, unfilled-entry handling, slippage report.
 
 [kite-scalp](https://github.com/anoopg1/scalper) was read as a reference only.
 It has no license, so no code was copied from it.

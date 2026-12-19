@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- HTTPS everywhere. Plain HTTP only to this phone itself, for testing over
-     "adb reverse tcp:8765 tcp:8765" against a laptop running --sim. -->
+     "adb reverse tcp:8765 tcp:8765" against a laptop running in sim mode. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

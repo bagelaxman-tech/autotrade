@@ -138,7 +138,21 @@ class Engine:
                 return self._refuse("Unknown key")
             return self._buy(option_type) if action == "BUY" else self._sell(option_type, "tap")
 
-    def _buy(self, opt: str) -> dict:
+    def tap_contract(self, action: str, token: int, option_type: str) -> dict:
+        """One tap on a specific strike (option chain). option_type is the column tapped."""
+        with self.lock:
+            self._log("tap", action=action, option_type=option_type, token=token)
+            if option_type not in ("CE", "PE") or action not in ("BUY", "SELL"):
+                return self._refuse("Unknown key")
+            try:
+                self.chain.by_token(token)
+            except KeyError:
+                return self._refuse("That contract is not in today's Nifty instrument list")
+            if action == "BUY":
+                return self._buy(option_type, token)
+            return self._sell(option_type, "tap", token)
+
+    def _buy(self, opt: str, token: int | None = None) -> dict:
         spot = self.spot()
         if spot is None:
             return self._refuse("No live Nifty price yet")
@@ -146,10 +160,14 @@ class Engine:
         if self.profit_locked:
             return self._refuse(self.profit_locked, option_type=opt)
         try:
-            exp = self.expiry()
-            c = self.chain.atm(exp, spot, opt)
+            if token is None:
+                c = self.chain.atm(self.expiry(), spot, opt)
+            else:
+                c = self.chain.by_token(token)
+                if c.expiry < self.clock().date():
+                    raise ValueError("That contract has expired")
             verify_type(c, opt)
-            lot = self.chain.lot_size(exp)
+            lot = c.lot_size
             if lot != self.s.expected_lot_size:
                 self._event("warn", f"Kite lot size is {lot}, settings expected {self.s.expected_lot_size}. Using {lot}.")
             qty = self.s.lots_per_tap * lot
@@ -164,8 +182,12 @@ class Engine:
             return self._refuse(str(e), option_type=opt)
         return self._send(c, "BUY", qty, price, "tap", ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
 
-    def _sell(self, opt: str, reason: str) -> dict:
+    def _sell(self, opt: str, reason: str, token: int | None = None) -> dict:
         held = [p for p in self.positions.values() if p.contract.option_type == opt]
+        if token is not None:
+            held = [p for p in held if p.contract.token == token]
+            if not held:
+                return self._refuse("You don't hold this contract (this tool never sells short)")
         if not held:
             kind = "CALL" if opt == "CE" else "PUT"
             return self._refuse(f"No open {kind} position to sell (this tool never sells short)")

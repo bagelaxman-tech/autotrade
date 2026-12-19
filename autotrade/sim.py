@@ -12,46 +12,9 @@ import random
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
+from .greeks import SESSION_MIN, YEAR_MIN, bs_price, trading_minutes_to_expiry  # noqa: F401
 from .market import QuoteStore
 from .market_calendar import IST
-
-R = 0.065                     # risk-free rate
-SESSION_MIN = 375             # 9:15 to 15:30
-YEAR_MIN = 252 * SESSION_MIN
-
-
-def _ncdf(x: float) -> float:
-    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
-
-
-def bs_price(spot: float, strike: float, t_years: float, iv: float, opt: str) -> float:
-    if t_years <= 0 or iv <= 0:
-        return max(0.0, spot - strike) if opt == "CE" else max(0.0, strike - spot)
-    sq = iv * math.sqrt(t_years)
-    d1 = (math.log(spot / strike) + (R + iv * iv / 2) * t_years) / sq
-    d2 = d1 - sq
-    if opt == "CE":
-        return spot * _ncdf(d1) - strike * math.exp(-R * t_years) * _ncdf(d2)
-    return strike * math.exp(-R * t_years) * _ncdf(-d2) - spot * _ncdf(-d1)
-
-
-def trading_minutes_to_expiry(now: datetime, expiry: date, is_trading_day) -> float:
-    """Trading minutes left until 15:30 on expiry day (decay only runs in market hours)."""
-    close = time(15, 30)
-    mins = 0.0
-    d = now.date()
-    if d == expiry or is_trading_day(d):
-        end = datetime.combine(d, close, tzinfo=now.tzinfo)
-        start = max(now, datetime.combine(d, time(9, 15), tzinfo=now.tzinfo))
-        mins += max(0.0, (end - start).total_seconds() / 60)
-    d += timedelta(days=1)
-    while d <= expiry:
-        if is_trading_day(d):
-            mins += SESSION_MIN
-        d += timedelta(days=1)
-    # Overnight and weekends still decay a little in practice: add a small carry.
-    return mins + max(0, (expiry - now.date()).days) * 30
-
 
 @dataclass
 class Regime:
@@ -80,9 +43,15 @@ class RealisticMarket:
         self.spot = params.start_spot
         self.vol_mult = 1.0            # clustering: decays back toward the regime level
         self.elapsed_min = 0.0
-        self.contracts = [c for c in chain.contracts if c.expiry == expiry]
-        self.strikes = sorted({c.strike for c in self.contracts})
-        self.by_strike = {(c.strike, c.option_type): c for c in self.contracts}
+        self.expiries = [expiry]       # LiveSim adds later expiries for the option chain screen
+        self.strikes = sorted({c.strike for c in chain.contracts if c.expiry == expiry})
+        self.by_key = {(c.expiry, c.strike, c.option_type): c for c in chain.contracts}
+        self.oi: dict[int, float] = {}
+        self.vol: dict[int, float] = {}
+        self.close: dict[int, float] = {}
+        self.oi_prev: dict[int, int] = {}
+        # separate random stream for OI/volume so price paths stay the same per seed
+        self.flow = random.Random(repr(rng.getstate()[1][:8]))
 
     def regime(self) -> Regime:
         m = self.elapsed_min
@@ -109,7 +78,8 @@ class RealisticMarket:
             ret += self.rng.choice((-1, 1)) * self.rng.uniform(0.003, 0.006)
             self.vol_mult *= 1.3
         self.spot *= math.exp(ret)
-        self.quotes.update(self.index_token, round(self.spot, 2), None, None, ts)
+        self.quotes.update(self.index_token, round(self.spot, 2), None, None, ts,
+                           close=round(getattr(self, "prev_spot", self.p.start_spot), 2))
         self._quote_options(now, ts)
 
     def iv_for(self, strike: float) -> float:
@@ -117,17 +87,35 @@ class RealisticMarket:
         level = self.p.atm_iv * (0.75 + 0.25 * self.vol_mult)
         return max(0.05, level * (1 - 1.2 * m + 25 * m * m))  # put skew + smile
 
+    def _seed_day(self, c, k: float, opt: str, t: float) -> None:
+        """Yesterday's close and opening OI, so change and OI change look like a real chain."""
+        if not hasattr(self, "prev_spot"):
+            self.prev_spot = self.p.start_spot * math.exp(self.flow.gauss(0, 0.006))
+        prev_spot = self.prev_spot
+        self.close[c.token] = round(max(0.05, bs_price(prev_spot, k, t + 1 / 252, self.iv_for(k), opt)) * 20) / 20
+        dist = (k - self.p.start_spot) / 50
+        otm = dist if opt == "CE" else -dist          # >0 means out of the money
+        shape = math.exp(-abs(dist) / 8) * (1.6 if otm > 0 else 0.7)
+        round_bonus = 1.8 if k % 500 == 0 else 1.3 if k % 100 == 0 else 1.0
+        near = 1.0 if c.expiry == self.expiry else 0.45
+        self.oi[c.token] = max(65.0, 9e6 * shape * round_bonus * near * self.flow.uniform(0.7, 1.3))
+        self.vol[c.token] = 0.0
+        self.oi_prev[c.token] = int(self.oi[c.token] * self.flow.uniform(0.7, 1.25) // 65 * 65)
+
     def _quote_options(self, now: datetime, ts: float) -> None:
-        t = max(1.0, trading_minutes_to_expiry(now, self.expiry, self.is_trading_day)) / YEAR_MIN
         atm = min(self.strikes, key=lambda k: abs(k - self.spot))
         i = self.strikes.index(atm)
         n = self.p.strikes_each_side
-        for k in self.strikes[max(0, i - n): i + n + 1]:
-            iv = self.iv_for(k)
+        for exp in self.expiries:
+          t = max(1.0, trading_minutes_to_expiry(now, exp, self.is_trading_day)) / YEAR_MIN
+          for k in self.strikes[max(0, i - n): i + n + 1]:
+            iv = self.iv_for(k) * (1.0 if exp == self.expiry else 0.93)
             for opt in ("CE", "PE"):
-                c = self.by_strike.get((k, opt))
+                c = self.by_key.get((exp, k, opt))
                 if not c:
                     continue
+                if c.token not in self.oi:
+                    self._seed_day(c, k, opt, t)
                 fair = max(0.05, bs_price(self.spot, k, t, iv, opt))
                 tick = c.tick_size
                 half_ticks = max(1, round(fair * 0.0006 * self.vol_mult / tick))
@@ -136,7 +124,14 @@ class RealisticMarket:
                 ask = mid + half_ticks * tick
                 # last trade somewhere inside the spread
                 ltp = round(self.rng.uniform(bid, ask) / tick) * tick
-                self.quotes.update(c.token, round(ltp, 2), round(bid, 2), round(ask, 2), ts)
+                # volume and OI build through the day, faster near the money and in fast markets
+                near = math.exp(-abs(k - self.spot) / 300) * self.vol_mult
+                traded = self.flow.expovariate(1.0) * 650 * near * (1 if exp == self.expiry else 0.3)
+                self.vol[c.token] += traded
+                self.oi[c.token] = max(65.0, self.oi[c.token] + traded * self.flow.uniform(-0.35, 0.45))
+                self.quotes.update(c.token, round(ltp, 2), round(bid, 2), round(ask, 2), ts,
+                                   close=self.close[c.token], oi=int(self.oi[c.token] // 65 * 65),
+                                   volume=int(self.vol[c.token] // 65 * 65), oi_prev=self.oi_prev[c.token])
 
 
 def slippage_model(rng: random.Random, market: RealisticMarket | None = None):
@@ -181,6 +176,10 @@ class LiveSim:
     def __init__(self, market: RealisticMarket, interval: float = 0.5):
         import threading
         self.m, self.interval = market, interval
+        # The option chain screen shows every listed expiry and more strikes.
+        later = [e for e in market.chain.expiries() if e > market.expiry][:3]
+        market.expiries = [market.expiry] + later
+        market.p.strikes_each_side = 15
         self._stop = threading.Event()
 
     def start(self) -> None:

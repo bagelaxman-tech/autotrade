@@ -31,3 +31,7 @@ expiry_day_cutoff = "15:00"
 holidays = ["2026-12-25"]
 # Special sessions such as Muhurat trading: "date" = ["start", "end"]
 # special_sessions = { "2027-10-29" = ["18:00", "19:00"] }
+
+# Android app: host name(s) your HTTPS proxy serves this app under.
+# Also set AUTOTRADE_PHONE_TOKEN in .env. See docs/ANDROID.md.
+# phone_hosts = ["autotrade.your-tailnet.ts.net"]

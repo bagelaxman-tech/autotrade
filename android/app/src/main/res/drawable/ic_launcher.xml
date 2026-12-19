@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple launcher icon: blue (call) and orange (put) halves. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#1565C0" android:pathData="M4,4h20v40h-20z" />
+    <path android:fillColor="#C2410C" android:pathData="M24,4h20v40h-20z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M10,30l6,-12l6,12z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M26,18l6,12l6,-12z" />
+</vector>

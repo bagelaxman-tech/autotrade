@@ -11,6 +11,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from . import phone_api
+
 from .broker import DryRunBroker
 from .market_calendar import now_ist
 from .config import Settings, load_credentials, load_settings
@@ -21,6 +23,7 @@ from .market import KiteFeed, QuoteStore, SimFeed, make_sim_chain
 log = logging.getLogger("autotrade")
 UI = (Path(__file__).parent / "ui.html").read_text()
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "tailscale-user-login")
 
 
 class AppState:
@@ -59,11 +62,27 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.st = st
 
+    phone_token = phone_api.phone_token()
+    phone_hosts = {h.lower() for h in settings.phone_hosts}
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):
-        host = (request.headers.get("host") or "").split(":")[0]
+        host = (request.headers.get("host") or "").split(":")[0].lower()
         client = request.client.host if request.client else ""
-        if host not in ALLOWED_HOSTS or client not in ("127.0.0.1", "::1", "testclient"):
+        if client not in ("127.0.0.1", "::1", "testclient"):
+            return JSONResponse({"error": "local only"}, status_code=403)
+        # The phone reaches us through a reverse proxy on this machine.
+        proxied = host in phone_hosts or any(h in request.headers for h in PROXY_HEADERS)
+        if proxied:
+            path = request.url.path
+            if phone_token is None or not phone_api.phone_path_allowed(path):
+                return JSONResponse({"error": "not available from the phone"}, status_code=403)
+            if path == "/":
+                return phone_api.done_page()  # where Kite's login lands; never the desktop page
+            if path == "/login" and not app.state.phone_links.use(request.query_params.get("once")):
+                return JSONResponse({"error": "login link expired; tap Log in again in the app"},
+                                    status_code=403)
+        elif host not in ALLOWED_HOSTS:
             return JSONResponse({"error": "local only"}, status_code=403)
         return await call_next(request)
 
@@ -133,6 +152,7 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
             raise HTTPException(409, "Log in first")
         return st.engine.kill_switch()
 
+    phone_api.register(app, st, phone_token)
     return app
 
 
@@ -147,6 +167,9 @@ def main() -> None:
         raise SystemExit("Live mode is not available in this build. Set dry_run = true.")
     import uvicorn
     print(f"\n  Practice mode. Open http://127.0.0.1:{s.port}\n")
+    load_credentials()  # loads .env so the phone token check below sees it
+    if phone_api.phone_token():
+        print("  Phone API on (/api/v1). Reach it only through your HTTPS proxy.\n")
     uvicorn.run(create_app(s, sim=args.sim), host=s.host, port=s.port, log_level="warning")
 
 

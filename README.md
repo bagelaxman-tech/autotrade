@@ -138,3 +138,18 @@ pytest
 
 [kite-scalp](https://github.com/anoopg1/scalper) was read as a reference only.
 It has no license, so no code was copied from it.
+
+
+## Real orders (LIVE)
+
+The app always starts in practice. To send real orders:
+
+1. Your Kite Connect app must list this computer's internet IP under allowed IPs
+   (SEBI rule). Home IPs can change; if Kite says "No IPs configured", update it.
+2. Run `python -m autotrade` (no `--sim`), log in with Kite, open the option chain.
+3. Close everything, click the **PRACTICE** badge, type `LIVE` and press **Go live**.
+   The badge turns red and blinks; every tap is now a real LIMIT order (1 lot).
+4. Positions already open in Kite are picked up so the exits and limits apply to them.
+   Kite's rejections (IP, margin, market closed, expired login) are shown in plain words.
+5. **Back to practice** (only when flat) or restarting the app turns LIVE off.
+   Live and practice keep separate day totals; the ₹10k kill switch and ₹20k lock apply to LIVE.

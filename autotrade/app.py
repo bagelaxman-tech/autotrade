@@ -52,6 +52,7 @@ class AppState:
         self.token = page_token(settings)  # secret only our own page knows: other sites can't tap
         self.quotes = QuoteStore()
         self.engine: Engine | None = None
+        self.practice_engine: Engine | None = None   # kept while LIVE is on, to switch back
         self.kite = None
         self.feed = None
         self.user = None
@@ -203,6 +204,46 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
         res.pop("order", None)
         return res
 
+    @app.post("/api/mode/{mode}")
+    def set_mode(mode: str, request: Request, confirm: str = ""):
+        """Switch between practice and LIVE (real Kite orders). Only with nothing open."""
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        mode = mode.lower()
+        eng = st.engine
+        if eng.positions or eng.broker.open_orders:
+            return {"ok": False, "error": "Close all positions and cancel open orders before switching mode."}
+        if mode == "practice":
+            if st.practice_engine is None:
+                return {"ok": True, "mode": "PRACTICE"}
+            st.engine, st.practice_engine = st.practice_engine, None
+            st.engine._event("info", "Switched back to PRACTICE. No real orders will be sent.")
+            return {"ok": True, "mode": "PRACTICE"}
+        if mode != "live":
+            raise HTTPException(404, "Use live or practice")
+        if not eng.s.dry_run:
+            return {"ok": True, "mode": "LIVE"}
+        if sim or st.kite is None or getattr(st.kite, "access_token", None) is None:
+            return {"ok": False, "error": "LIVE needs a real Kite login (not --sim). Log in with Kite first."}
+        if confirm != "LIVE":
+            return {"ok": False, "error": 'Type LIVE (capitals) to confirm real orders.'}
+        import dataclasses
+        from .broker import KiteBroker
+        live_s = dataclasses.replace(settings, dry_run=False)
+        live = Engine(live_s, eng.chain, st.quotes, KiteBroker(st.kite, settings.product))
+        try:
+            live.adopt_positions(st.kite.positions().get("net", []))
+            others = [o for o in st.kite.orders() if o.get("status") in ("OPEN", "TRIGGER PENDING")]
+            if others:
+                live._event("warn", f"{len(others)} order(s) already open in Kite that this app didn't place. "
+                                    f"They are not managed here.")
+        except Exception as e:
+            return {"ok": False, "error": f"Couldn't read your Kite positions, so LIVE stays off: {e}"}
+        st.practice_engine, st.engine = eng, live
+        live._event("danger", "LIVE: taps now send REAL orders to Kite. Loss limit, profit lock and exits apply.")
+        return {"ok": True, "mode": "LIVE"}
+
     @app.post("/api/kill")
     def kill(request: Request):
         check_token(request)
@@ -224,7 +265,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = load_settings(args.config)
     if not s.dry_run:
-        raise SystemExit("Live mode is not available in this build. Set dry_run = true.")
+        raise SystemExit("Keep dry_run = true. Real orders are switched on from the screen after "
+                         "logging in with Kite (LIVE button), and the app always starts in practice.")
     import uvicorn
     print(f"\n  Practice mode. Open http://127.0.0.1:{s.port}\n")
     load_credentials()  # loads .env so the phone token check below sees it

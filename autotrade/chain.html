@@ -14,7 +14,10 @@
   .bar .u { font-weight:700; font-size:15px; }
   .bar select, .bar label { font:inherit; color:var(--ink); }
   .bar select { padding:4px 6px; border:1px solid #d5d8dd; border-radius:3px; background:#fff; }
-  .mode { font-weight:700; padding:2px 8px; border-radius:3px; background:#fff4cc; color:#6b4f00; font-size:12px; }
+  .mode.live { background:var(--down); color:#fff; animation:blink 1.6s ease-in-out infinite; }
+  body.is-live .bar { border-top:4px solid var(--down); }
+  #modebox { display:inline-flex; gap:6px; align-items:center; font-size:12px; } #modebox[hidden] { display:none; }
+  .mode { cursor:pointer; font-weight:700; padding:2px 8px; border-radius:3px; background:#fff4cc; color:#6b4f00; font-size:12px; }
   .muted { color:var(--muted); }
   .up { color:var(--up); } .down { color:var(--down); }
   .cols { display:flex; gap:10px; margin-left:auto; color:#555; }
@@ -138,7 +141,12 @@
   <select id="expiry" aria-label="Expiry"></select>
   <span><b id="spot">–</b> <span id="spotchg" class="muted"></span></span>
   <span class="muted" id="meta"></span>
-  <span class="mode" id="mode">PRACTICE</span>
+  <span class="mode" id="mode" title="Practice: no real orders. Click to switch.">PRACTICE</span>
+  <span id="modebox" hidden>
+    <span id="mb-live">Real orders to Kite. Type <b>LIVE</b>: <input id="mb-in" size="5" autocomplete="off"> <button id="mb-go" class="cab all">Go live</button></span>
+    <span id="mb-prac" hidden><button id="mb-back" class="cab ce">Back to practice</button></span>
+    <button id="mb-x" class="cab">Close</button>
+  </span>
   <div class="cols">
     <details class="colpick"><summary>Columns ▾</summary><div>
     <label><input type="checkbox" id="c-greeks"> Greeks</label>
@@ -391,7 +399,7 @@ async function refresh() {
   const q = new URLSearchParams({strikes: $("nstrikes").value}); if (state.expiry) q.set("expiry", state.expiry);
   let d; try { d = await (await fetch("/api/chain?" + q)).json(); } catch (e) { return; }
   if (!d.logged_in) { $("body").innerHTML = '<tr><td class="empty" colspan="40">Log in on the <a href="/">one-tap screen</a> first.</td></tr>'; return; }
-  $("mode").textContent = d.mode;
+  setMode(d.mode);
   const sel = $("expiry");
   if (sel.options.length !== d.expiries.length) {
     sel.innerHTML = ""; d.expiries.forEach(e => { const o = document.createElement("option"); o.value = e;
@@ -551,10 +559,29 @@ function sounds(s) {
   }
   lastEventKey = key;
 }
+// ---- practice / LIVE switch -----------------------------------------------------
+function setMode(m) {
+  const live = m === "LIVE"; $("mode").textContent = live ? "LIVE · REAL ORDERS" : "PRACTICE";
+  $("mode").classList.toggle("live", live); document.body.classList.toggle("is-live", live);
+  $("mb-live").hidden = live; $("mb-prac").hidden = !live;
+}
+$("mode").addEventListener("click", () => { $("modebox").hidden = !$("modebox").hidden; $("mb-in").value = ""; });
+$("mb-x").addEventListener("click", () => { $("modebox").hidden = true; });
+async function switchMode(mode, confirm) {
+  const r = await fetch(`/api/mode/${mode}?confirm=${encodeURIComponent(confirm || "")}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+  const j = await r.json();
+  if (j.ok) { setMode(j.mode); $("modebox").hidden = true; flash(j.mode === "LIVE" ? "LIVE: taps now send real orders to Kite" : "Back to practice: no real orders", j.mode === "LIVE" ? "wait" : false); }
+  else flash(j.error || j.detail || "Not switched", true);
+  refreshState();
+}
+$("mb-go").addEventListener("click", () => switchMode("live", $("mb-in").value.trim()));
+$("mb-in").addEventListener("keydown", e => { if (e.key === "Enter") switchMode("live", $("mb-in").value.trim()); });
+$("mb-back").addEventListener("click", () => switchMode("practice"));
 async function refreshState() {
   let s; try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
   if (!s.logged_in) return;
   lastState = s;
+  setMode(s.mode);
   const total = s.net_realized + s.unrealized, L = s.limits;
   $("s-total").textContent = rs(total); sign($("s-total"), total);
   $("s-real").textContent = rs(s.net_realized); sign($("s-real"), s.net_realized);

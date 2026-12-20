@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .broker import DryRunBroker, Order
+from .broker import BrokerRejected, DryRunBroker, Order
 from .market_calendar import MarketCalendar, now_ist
 from .config import Settings
 from .instruments import Contract, ContractTypeMismatch, OptionChain, verify_type
@@ -55,10 +55,12 @@ class Engine:
         self.lock = threading.RLock()
         self._last_reprice: dict[str, float] = {}
         self._placed: dict[str, float] = {}
+        self._exit_retry: dict[int, float] = {}
         self.log_path = Path(settings.log_dir) / f"{self.clock():%Y-%m-%d}.jsonl"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         # Today's totals survive a restart, so restarting the app never resets the loss limit.
-        self.day_path = Path(settings.log_dir) / f"day-state-{self.clock():%Y-%m-%d}.json"
+        mode = "" if settings.dry_run else "live-"     # practice and real money keep separate day totals
+        self.day_path = Path(settings.log_dir) / f"day-state-{mode}{self.clock():%Y-%m-%d}.json"
         self._last_snap = None
         self._load_day()
 
@@ -292,6 +294,32 @@ class Engine:
             self._event("order", f"Cancelled {o.side.lower()} {o.contract.label} at ₹{o.limit:.2f}")
             return {"ok": True}
 
+    def adopt_positions(self, net_rows: list[dict]) -> list[str]:
+        """Take over Nifty option positions already open in Kite (after a restart), so exits and limits apply."""
+        notes = []
+        with self.lock:
+            for r in net_rows:
+                if r.get("exchange") != "NFO" or not r.get("quantity"):
+                    continue
+                try:
+                    c = self.chain.by_token(int(r["instrument_token"]))
+                except (KeyError, ValueError):
+                    notes.append(f"{r.get('tradingsymbol')}: not a Nifty option in today's list, not managed")
+                    continue
+                qty = int(r["quantity"])
+                if qty < 0:
+                    notes.append(f"{c.label}: short {-qty} in Kite. The app only buys options and won't manage it.")
+                    continue
+                if c.token in self.positions:
+                    continue
+                avg = float(r.get("buy_price") or r.get("average_price") or 0)
+                p = self.positions[c.token] = Position(c, qty, avg, trail_pct=self.s.trail_pct, best=avg)
+                p.stop, p.target = self._exit_levels(avg)
+                notes.append(f"Picked up {qty // c.lot_size} lot {c.label} at ₹{avg:.2f} from Kite; exits now apply")
+            for n in notes:
+                self._event("info", n)
+        return notes
+
     def _trail(self, p: Position, mark: float) -> None:
         """Raise the stop behind the best price once the position is up trail_start_pct. Never lowers it."""
         p.best = max(p.best, mark)
@@ -347,17 +375,27 @@ class Engine:
         ref = (q.bid or q.ltp) if q else p.avg_price
         price = round_to_tick(max(ref - 2 * p.contract.tick_size, p.contract.tick_size),
                               p.contract.tick_size, up=False)
+        if self.mono() < self._exit_retry.get(p.contract.token, 0):
+            return None                   # the last exit was refused: retry every 5 s, not every tick
         res = self._send(p.contract, "SELL", free, price, reason,
                          ltp=q.ltp if q else None, bid=q.bid if q else None)
+        if not res.get("ok"):
+            self._exit_retry[p.contract.token] = self.mono() + 5
+            self._event("danger", f"Could not send the {reason} exit for {p.contract.label}: {res.get('error')}. "
+                                  f"Retrying every 5 s. Exit it in Kite yourself if this keeps failing.")
         return res.get("order")
 
     def _send(self, c: Contract, side: str, qty: int, price: float, reason: str, **ctx) -> dict:
-        o = self.broker.place(c, side, qty, price, reason)
+        try:
+            o = self.broker.place(c, side, qty, price, reason)
+        except BrokerRejected as e:
+            self._log("rejected", side=side, symbol=c.tradingsymbol, qty=qty, limit=price, reason=reason, error=str(e))
+            return self._refuse(str(e))
         self._log("order", order_id=o.order_id, side=side, symbol=c.tradingsymbol, qty=qty,
                   limit=price, reason=reason, kite_params=o.params, **ctx)
         verb = "Buy" if side == "BUY" else "Sell"
         lots = qty // c.lot_size
-        self._event("order", f"{'[PRACTICE] ' if self.s.dry_run else ''}{verb} {lots} lot "
+        self._event("order", f"{'[PRACTICE] ' if self.s.dry_run else '[LIVE] '}{verb} {lots} lot "
                              f"{c.label} limit ₹{price:.2f} ({reason})")
         if o.status == "COMPLETE":
             self._on_fill(o)
@@ -443,6 +481,8 @@ class Engine:
         with self.lock:
             for o in self.broker.poll():
                 self._on_fill(o)
+            for level, msg in self.broker.notes():
+                self._event(level, msg)
             # stop-loss and target
             for p in list(self.positions.values()):
                 m = self.mark(p.contract.token)

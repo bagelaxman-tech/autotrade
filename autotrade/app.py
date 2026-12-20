@@ -339,12 +339,15 @@ def main() -> None:
                     help="replay a saved day; the market opens when the app starts (practice only)")
     ap.add_argument("--speed", type=float, default=1.0, help="replay speed, e.g. 5 = five times faster")
     ap.add_argument("--start", default="09:15", help="replay start time HH:MM (default 09:15)")
+    ap.add_argument("--port", type=int, default=None, help="port (default from config, 8765)")
     ap.add_argument("--host", default=None, help='listen address, e.g. 0.0.0.0 (needs --remote and AUTOTRADE_PIN)')
     ap.add_argument("--remote", choices=("off", "tailscale", "lan"), default=None,
                     help="let other devices open the app with the PIN: tailscale = your tailnet, lan = also home Wi-Fi")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = load_settings(args.config)
+    if args.port:
+        s = dataclasses.replace(s, port=args.port)
     if args.host or args.remote:
         s = dataclasses.replace(s, host=args.host or s.host, remote_access=args.remote or s.remote_access)
         if s.host not in ("127.0.0.1", "localhost", "::1") and s.remote_access == "off":

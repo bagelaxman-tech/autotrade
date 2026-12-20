@@ -69,7 +69,6 @@
   tr:hover .acts { display:flex; }
   .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; min-width:24px; height:22px; color:#fff; cursor:pointer; padding:0 4px; }
   .acts button.B { background:var(--buy); } .acts button.S { background:var(--sell); }
-  /* Price buttons open ABOVE B and BELOW S, so they never cover B or S and B/S never move. */
   /* Small vertical price menu: B's opens to its left, S's to its right, so neither covers B or S. */
   .acts .grp { position:relative; display:flex; align-items:center; }
   .acts .grp .pop { display:none; position:absolute; top:50%; transform:translateY(-50%); flex-direction:column; gap:2px; padding:3px;
@@ -90,6 +89,24 @@
   .hide-greeks .g, .hide-iv .iv, .hide-vol .vol, .hide-ba .ba, .hide-oichg .oic { display:none; }
   #flash { position:fixed; right:16px; bottom:calc(var(--dock, 40px) + 8px); padding:10px 14px; border-radius:4px; color:#fff; display:none; max-width:420px; z-index:9; }
   .empty { padding:60px; text-align:center; color:var(--muted); }
+  /* Nifty 50 chart */
+  #chartbox { border-bottom:1px solid var(--line); }
+  #chartbox .ch { display:flex; gap:12px; align-items:center; padding:6px 16px; font-size:12px; }
+  #chartbox .ch .iv button { font:600 11px system-ui, sans-serif; background:none; border:1px solid #d5d8dd; color:#666; padding:2px 7px; border-radius:3px; cursor:pointer; }
+  #chartbox .ch .iv button.on { background:#eef4ff; color:var(--ce); border-color:var(--ce); }
+  #chartbox .leg i { display:inline-block; width:14px; height:2px; vertical-align:middle; margin:0 4px 0 10px; }
+  #chartbox .cb { display:flex; gap:14px; padding:0 16px 10px; }
+  #chartbox.closed .cb { display:none; }
+  #cv { flex:1; min-width:0; height:240px; display:block; cursor:crosshair; }
+  #lean { width:280px; flex:none; font-size:12px; border-left:1px solid var(--line); padding-left:14px; }
+  #lean .big { font-size:16px; font-weight:700; padding:6px 10px; border-radius:4px; margin:2px 0 8px; display:inline-block; }
+  #lean .big.CE { background:#e6efff; color:var(--ce); } #lean .big.PE { background:#fdeee6; color:var(--pe); } #lean .big.mix { background:#f1f2f4; color:#555; }
+  #lean ul { list-style:none; padding:0; margin:0 0 8px; } #lean li { padding:2px 0; display:flex; gap:6px; }
+  #lean li b { width:14px; text-align:center; }
+  #bnr { display:none; gap:8px; flex-wrap:wrap; } #bnr span { background:#fff4cc; color:#6b4f00; padding:3px 8px; border-radius:3px; font-size:12px; }
+  #bnr span.danger { background:var(--down); color:#fff; } #bnr span.warn { background:#ffe1d6; color:#8a2b00; }
+  #dock .ev { padding:3px 16px; border-bottom:1px dashed var(--line); font-size:12px; }
+  #dock .ev.danger { color:var(--down); font-weight:600; } #dock .ev.warn { color:#a14400; } #dock .ev.refused { color:var(--down); } #dock .ev.fill { color:var(--up); }
 </style>
 </head>
 <body>
@@ -127,6 +144,20 @@
   </span>
   <button class="killb" id="kill" title="Cancel open buys and exit every position">KILL SWITCH</button>
  </div>
+ <div class="row" id="bnr"></div>
+</div>
+<div id="chartbox">
+  <div class="ch">
+    <b>NIFTY 50</b> <span id="c-last"></span>
+    <span class="iv" id="c-iv"><button data-m="1" class="on">1m</button> <button data-m="3">3m</button> <button data-m="5">5m</button> <button data-m="15">15m</button></span>
+    <span class="leg muted"><i style="background:#f59e0b"></i>EMA 9<i style="background:#7c3aed"></i>EMA 21<i style="background:#9aa0a6;height:0;border-top:1px dashed #9aa0a6"></i>Prev close<i style="background:var(--ce);height:0;border-top:1px dotted var(--ce)"></i>Support / ceiling (OI)</span>
+    <span class="muted" id="c-note"></span>
+    <span class="muted" style="margin-left:auto;cursor:pointer" id="c-tog">Hide chart ▴</span>
+  </div>
+  <div class="cb">
+    <canvas id="cv"></canvas>
+    <div id="lean"><div class="muted">Waiting for prices…</div></div>
+  </div>
 </div>
 <table id="tbl">
   <thead>
@@ -137,7 +168,7 @@
 </table>
 <div id="dock">
   <div class="dh" id="dockh">
-    <span class="tabs"><button data-t="pos" class="on">Positions (<span id="n-pos">0</span>)</button><button data-t="trades">Closed today (<span id="n-tr">0</span>)</button><button data-t="orders">Open orders (<span id="n-ord">0</span>)</button></span>
+    <span class="tabs"><button data-t="pos" class="on">Positions (<span id="n-pos">0</span>)</button><button data-t="trades">Closed today (<span id="n-tr">0</span>)</button><button data-t="orders">Open orders (<span id="n-ord">0</span>)</button><button data-t="log">Activity</button></span>
     <span class="muted" id="dock-tot"></span>
     <span class="muted" style="margin-left:auto" id="dock-tog">Hide ▾</span>
   </div>
@@ -317,7 +348,7 @@ async function refresh() {
     sel.innerHTML = ""; d.expiries.forEach(e => { const o = document.createElement("option"); o.value = e;
       o.textContent = new Date(e + "T00:00:00").toLocaleDateString("en-IN", {day: "2-digit", month: "short", year: "numeric"}); sel.appendChild(o); });
   }
-  sel.value = d.expiry; state.expiry = d.expiry;
+  sel.value = d.expiry; state.expiry = d.expiry; state.chain = d;
   if (d.spot == null) return;
   $("spot").textContent = d.spot.toFixed(2);
   const sc = $("spotchg"); if (d.spot_chg != null) { sc.textContent = (d.spot_chg > 0 ? "+" : "") + d.spot_chg.toFixed(2); sc.className = d.spot_chg >= 0 ? "up" : "down"; }
@@ -394,6 +425,9 @@ function renderDock() {
     if (!s.trades.length) { box.innerHTML = '<div class="empty" style="padding:16px">No closed trades today</div>'; return; }
     box.appendChild(table(["Instrument", "Lots", "Entry", "Exit", "Why", "Time", "P&L"],
       s.trades.map(t => [instr(t.label, t.option_type), t.lots, fx(t.entry, 2), fx(t.exit, 2), t.reason === "tap" ? "your tap" : t.reason, t.t, colored(rs(t.pnl), t.pnl)])));
+  } else if (dockTab === "log") {
+    if (!s.events.length) { box.innerHTML = '<div class="empty" style="padding:16px">Nothing yet today</div>'; return; }
+    s.events.forEach(e => { const d = document.createElement("div"); d.className = "ev " + e.level; d.textContent = `${e.t}  ${e.msg}`; box.appendChild(d); });
   } else {
     if (!s.open_orders.length) { box.innerHTML = '<div class="empty" style="padding:16px">No open orders</div>'; return; }
     const okey = "ord:" + s.open_orders.map(o => o.id).join(",");
@@ -433,12 +467,129 @@ async function refreshState() {
   const sm = s.summary; $("s-trades").textContent = `${sm.closed} (${sm.wins} / ${sm.losses})`;
   const al = $("s-alert"); al.textContent = ""; al.className = "";
   if (s.entries_blocked) { al.textContent = s.entries_blocked.startsWith("Profit") ? "Profit lock on: no new entries today" : "New entries blocked today"; al.className = s.entries_blocked.startsWith("Profit") ? "alert ok" : "alert"; al.title = s.entries_blocked; }
+  const bn = $("bnr"); bn.innerHTML = "";
+  const addB = (t, cls) => { const e = document.createElement("span"); e.textContent = t; if (cls) e.className = cls; bn.appendChild(e); };
+  if (s.halted) addB("Stopped for the day: the kill switch fired. No new trades until tomorrow.", "danger");
+  if (s.price_age != null && s.price_age > 2) addB(`Prices are ${s.price_age}s old. Taps are refused until fresh prices arrive.`, "warn");
+  s.banners.forEach(t => addB(t));
+  const recent = s.events.find(e => e.level === "warn" || e.level === "danger");
+  if (recent) addB(`${recent.t}  ${recent.msg}`, recent.level);
+  bn.style.display = bn.children.length ? "flex" : "none";
   const pos = [...s.positions.CE, ...s.positions.PE];
   $("n-pos").textContent = pos.length; $("n-tr").textContent = s.trades.length; $("n-ord").textContent = s.open_orders.length;
   const open = pos.reduce((a, p) => a + (p.pnl || 0), 0);
   $("dock-tot").textContent = pos.length ? `Open P&L ${rs(open)}` : "";
   renderDock(); sizeDock();
 }
+
+// ---- Nifty 50 chart and a simple call/put lean ----------------------------------
+const chart = {m: Number(localStorage.getItem("chartMin") || 1), data: null, hover: null};
+document.querySelectorAll("#c-iv button").forEach(b => {
+  b.classList.toggle("on", Number(b.dataset.m) === chart.m);
+  b.addEventListener("click", () => { chart.m = Number(b.dataset.m); localStorage.setItem("chartMin", chart.m);
+    document.querySelectorAll("#c-iv button").forEach(x => x.classList.toggle("on", x === b)); loadChart(); });
+});
+function setChartOpen(open) {
+  $("chartbox").classList.toggle("closed", !open); $("c-tog").textContent = open ? "Hide chart ▴" : "Show chart ▾";
+  localStorage.setItem("chartOpen", open ? "1" : "0"); if (open) drawChart();
+}
+$("c-tog").addEventListener("click", () => setChartOpen($("chartbox").classList.contains("closed")));
+setChartOpen(localStorage.getItem("chartOpen") !== "0");
+function ema(vals, n) { const k = 2 / (n + 1); let e = null; return vals.map(v => (e = e == null ? v : v * k + e * (1 - k))); }
+async function loadChart() {
+  let d; try { d = await (await fetch(`/api/nifty?interval=${chart.m}`)).json(); } catch (e) { return; }
+  chart.data = d;
+  $("c-note").textContent = d.sim ? "practice prices; bars before the app started are made up" : "";
+  drawChart(); lean();
+}
+function drawChart() {
+  const cv = $("cv"), d = chart.data; if (!d || $("chartbox").classList.contains("closed")) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const all = d.bars; if (!all.length) { g.fillStyle = "#8a8f98"; g.font = "12px system-ui"; g.fillText("Waiting for Nifty prices…", 10, 20); return; }
+  const closes = all.map(b => b.c), e9 = ema(closes, 9), e21 = ema(closes, 21);
+  const R = 58, B = 18, plotW = W - R;                         // right axis, bottom axis
+  const cw = Math.max(5, Math.min(14, Math.floor((plotW - 4) / all.length)));   // px per bar: wider when there are few
+  const n = Math.min(all.length, Math.floor((plotW - 4) / cw)), off = all.length - n;
+  const bars = all.slice(off);
+  let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
+  const extra = [d.prev_close, state.chain && state.chain.support, state.chain && state.chain.resistance];
+  const span0 = Math.max(hi - lo, 10);
+  extra.forEach(v => { if (v != null && v > lo - span0 * 0.6 && v < hi + span0 * 0.6) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  const pad = (hi - lo) * 0.06 || 5; lo -= pad; hi += pad;
+  const x0 = plotW - n * cw - 4;                               // newest bar sits next to the price axis
+  const y = v => 6 + (hi - v) / (hi - lo) * (H - B - 12), x = i => x0 + i * cw + cw / 2;
+  // grid and price axis
+  g.font = "11px system-ui"; g.textBaseline = "middle";
+  const stepP = [5, 10, 20, 25, 50, 100, 200].find(s => (hi - lo) / s <= 6) || 500;
+  for (let v = Math.ceil(lo / stepP) * stepP; v <= hi; v += stepP) {
+    g.strokeStyle = "#f0f1f3"; g.beginPath(); g.moveTo(0, y(v)); g.lineTo(plotW, y(v)); g.stroke();
+    g.fillStyle = "#8a8f98"; g.fillText(v.toFixed(0), plotW + 6, y(v));
+  }
+  // time axis
+  g.textBaseline = "top"; let lastX = -99;
+  bars.forEach((b, i) => { const t = new Date(b.t * 1000); const mm = t.getMinutes();
+    if (mm % (chart.m >= 5 ? 30 : 15) === 0 && x(i) - lastX > 50) { lastX = x(i);
+      g.fillStyle = "#8a8f98"; g.fillText(t.toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata"}), x(i) - 14, H - B + 4); } });
+  // level lines
+  const level = (v, color, dash, label) => { if (v == null || v < lo || v > hi) return;
+    g.save(); g.strokeStyle = color; g.setLineDash(dash); g.beginPath(); g.moveTo(0, y(v)); g.lineTo(plotW, y(v)); g.stroke(); g.restore();
+    g.fillStyle = color; g.textBaseline = "bottom"; g.fillText(label, 4, y(v) - 1); };
+  level(d.prev_close, "#9aa0a6", [5, 4], `Prev close ${d.prev_close?.toFixed(0)}`);
+  if (state.chain) { level(state.chain.resistance, "#c2410c", [2, 3], `Ceiling (most call OI) ${state.chain.resistance}`);
+                     level(state.chain.support, "#1565c0", [2, 3], `Floor (most put OI) ${state.chain.support}`); }
+  // candles
+  bars.forEach((b, i) => { const up = b.c >= b.o; g.strokeStyle = g.fillStyle = up ? "#2e9d5b" : "#d9443a";
+    g.beginPath(); g.moveTo(x(i), y(b.h)); g.lineTo(x(i), y(b.l)); g.stroke();
+    const top = y(Math.max(b.o, b.c)), h = Math.max(1, Math.abs(y(b.o) - y(b.c))); const bw = Math.max(3, cw - 3); g.fillRect(x(i) - bw / 2, top, bw, h); });
+  // moving averages
+  const line = (arr, color) => { g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+    arr.slice(off).forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))); g.stroke(); g.lineWidth = 1; };
+  line(e9, "#f59e0b"); line(e21, "#7c3aed");
+  // last price tag
+  const last = bars[bars.length - 1].c; g.fillStyle = "#1565c0"; g.fillRect(plotW + 1, y(last) - 8, R - 2, 16);
+  g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(last.toFixed(2), plotW + 5, y(last));
+  // crosshair
+  if (chart.hover != null && chart.hover >= x0) { const i = Math.min(bars.length - 1, Math.max(0, Math.floor((chart.hover - x0) / cw))), b = bars[i];
+    g.strokeStyle = "#c5c9cf"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x(i), 0); g.lineTo(x(i), H - B); g.stroke(); g.setLineDash([]);
+    const t = new Date(b.t * 1000).toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata"});
+    const txt = `${t}  O ${b.o.toFixed(1)}  H ${b.h.toFixed(1)}  L ${b.l.toFixed(1)}  C ${b.c.toFixed(1)}  EMA9 ${e9[off + i].toFixed(1)}  EMA21 ${e21[off + i].toFixed(1)}`;
+    g.font = "11px system-ui"; const tw = g.measureText(txt).width + 12; g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(4, 4, tw, 18);
+    g.fillStyle = "#2b2b2b"; g.textBaseline = "middle"; g.fillText(txt, 10, 13); }
+  const lc = $("c-last"), chg = d.prev_close ? last - d.prev_close : null;
+  lc.textContent = last.toFixed(2) + (chg != null ? `  ${chg >= 0 ? "+" : ""}${chg.toFixed(2)} (${(chg / d.prev_close * 100).toFixed(2)}%)` : "");
+  lc.className = chg == null ? "" : chg >= 0 ? "up" : "down";
+}
+$("cv").addEventListener("mousemove", ev => { chart.hover = ev.offsetX; drawChart(); });
+$("cv").addEventListener("mouseleave", () => { chart.hover = null; drawChart(); });
+// A plain reading of trend and open interest. It is a hint, not a trade signal.
+function lean() {
+  const d = chart.data, box = $("lean"); if (!d || d.bars.length < 5) return;
+  const c = d.bars.map(b => b.c), last = c[c.length - 1], e9 = ema(c, 9).pop(), e21 = ema(c, 21).pop();
+  const open = d.bars[0].o, ch = state.chain || {};
+  const sig = [];
+  sig.push([last > e21 ? 1 : -1, `Price ${last > e21 ? "above" : "below"} EMA 21 (${e21.toFixed(0)})`]);
+  sig.push([e9 > e21 ? 1 : -1, `EMA 9 ${e9 > e21 ? "above" : "below"} EMA 21`]);
+  sig.push([last > open ? 1 : -1, `${last > open ? "Up" : "Down"} ${Math.abs(last - open).toFixed(0)} pts from today's first bar`]);
+  if (ch.pcr != null) sig.push([ch.pcr >= 1.2 ? 1 : ch.pcr <= 0.8 ? -1 : 0, `PCR ${ch.pcr}: ${ch.pcr >= 1.2 ? "more puts written (support)" : ch.pcr <= 0.8 ? "more calls written (pressure)" : "balanced"}`]);
+  const score = sig.reduce((a, s) => a + s[0], 0);
+  const [cls, txt] = score >= 2 ? ["CE", "Leans CALL"] : score <= -2 ? ["PE", "Leans PUT"] : ["mix", "Mixed: no clear side"];
+  box.innerHTML = "";
+  const big = document.createElement("div"); big.className = "big " + cls; big.textContent = txt; box.appendChild(big);
+  const ul = document.createElement("ul");
+  sig.forEach(([v, t]) => { const li = document.createElement("li"); const b = document.createElement("b");
+    b.textContent = v > 0 ? "▲" : v < 0 ? "▼" : "•"; b.className = v > 0 ? "up" : v < 0 ? "down" : "muted";
+    li.appendChild(b); li.appendChild(document.createTextNode(t)); ul.appendChild(li); });
+  box.appendChild(ul);
+  if (ch.support || ch.resistance) { const p = document.createElement("div");
+    p.textContent = `Floor ${ch.support ?? "–"} (${ch.support ? (last - ch.support).toFixed(0) + " pts below" : ""}) · Ceiling ${ch.resistance ?? "–"} (${ch.resistance ? (ch.resistance - last).toFixed(0) + " pts above" : ""})`;
+    box.appendChild(p); }
+  const n = document.createElement("div"); n.className = "muted"; n.style.marginTop = "6px";
+  n.textContent = "A quick read of trend and OI on this chart's timeframe. Not a trade signal."; box.appendChild(n);
+}
+setInterval(loadChart, 2000); loadChart();
+window.addEventListener("resize", drawChart);
 applyCols();
 setInterval(refresh, 1000); refresh();
 setInterval(refreshState, 1000); refreshState();

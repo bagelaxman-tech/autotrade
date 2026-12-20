@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from . import phone_api
 
 from .broker import DryRunBroker
+from .candles import Candles, sim_backfill
 from .market_calendar import now_ist
 from .config import Settings, load_credentials, load_settings
 from .engine import Engine
@@ -54,6 +55,7 @@ class AppState:
         self.feed = None
         self.user = None
         self.creds = load_credentials()
+        self.candles = Candles()          # Nifty 50 chart on the option chain page
 
     def start_engine(self, rows: list[dict], slippage=None) -> None:
         chain = OptionChain(rows, self.s.underlying)
@@ -66,6 +68,9 @@ class AppState:
         while True:
             try:
                 self.engine.monitor()
+                idx = self.quotes.get(self.s.index_token)
+                if idx is not None:
+                    self.candles.add(idx.ts, idx.ltp)
                 if self.feed is not None and isinstance(self.feed, KiteFeed) and time.time() - last_sub > 5:
                     spot = self.engine.spot()
                     if spot:
@@ -74,6 +79,17 @@ class AppState:
             except Exception:  # keep monitoring no matter what
                 log.exception("monitor loop error")
             time.sleep(0.5)
+
+
+def _load_history(st: AppState) -> None:
+    """Today's earlier Nifty minutes for the chart. Needs Kite's historical data add-on; skipped without it."""
+    try:
+        now = now_ist()
+        rows = st.kite.historical_data(st.s.index_token, now.replace(hour=9, minute=15, second=0, microsecond=0),
+                                       now, "minute")
+        st.candles.backfill([(r["date"].timestamp(), r["open"], r["high"], r["low"], r["close"]) for r in rows])
+    except Exception as e:  # the chart then starts from the first live tick
+        log.info("Nifty history not loaded (%s); the chart starts from now", e)
 
 
 def create_app(settings: Settings, sim: bool = False) -> FastAPI:
@@ -124,6 +140,8 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
                               MarketParams(), rng, MarketCalendar(settings).is_trading_day)
         st.feed = LiveSim(mkt)
         st.feed.start()
+        q = st.quotes.get(settings.index_token)
+        st.candles.backfill(sim_backfill(now_ist(), q.ltp, q.close or q.ltp))  # made-up earlier bars
         st.start_engine(rows, slippage=slippage_model(random.Random(), mkt))
         st.user = "Simulated prices (no Kite login)"
 
@@ -154,6 +172,7 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
         tokens = [settings.index_token] + st.engine.chain.near_tokens(st.engine.expiry(), idx)
         st.feed = KiteFeed(st.creds["api_key"], sess["access_token"], st.quotes)
         st.feed.start(tokens)
+        threading.Thread(target=_load_history, args=(st,), daemon=True, name="history").start()
         return RedirectResponse("/")
 
     @app.get("/api/state")

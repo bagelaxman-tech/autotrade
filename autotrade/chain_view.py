@@ -69,7 +69,11 @@ def build_chain(engine, expiry: date | None = None, strikes_each_side: int = 15)
         ce_oi += (row["CE"] or {}).get("oi") or 0
         pe_oi += (row["PE"] or {}).get("oi") or 0
         rows.append(row)
-    base.update({"rows": rows, "atm": atm, "days_left": engine.cal.trading_days_left(engine.clock().date(), expiry),
+    # Biggest call OI is where call writers expect a ceiling; biggest put OI where put writers expect a floor.
+    def top(opt):
+        best = max(rows, key=lambda r: ((r[opt] or {}).get("oi") or 0), default=None)
+        return best["strike"] if best and (best[opt] or {}).get("oi") else None
+    base.update({"resistance": top("CE"), "support": top("PE"),"rows": rows, "atm": atm, "days_left": engine.cal.trading_days_left(engine.clock().date(), expiry),
                  "pcr": round(pe_oi / ce_oi, 2) if ce_oi else None, "tokens": tokens})
     return base
 
@@ -90,6 +94,13 @@ def register(app, st, check_token) -> None:
         if tokens and hasattr(feed, "resubscribe"):
             feed.resubscribe(tokens)       # live Kite feed: stream the strikes on screen
         return {"logged_in": True, **data}
+
+    @app.get("/api/nifty")
+    def nifty(interval: int = 1):
+        idx = st.quotes.get(st.s.index_token)
+        return {"interval": max(1, min(interval, 15)), "bars": st.candles.bars(max(1, min(interval, 15))),
+                "spot": idx.ltp if idx else None, "prev_close": idx.close if idx else None,
+                "sim": bool(getattr(st, "sim", False))}
 
     @app.post("/api/close/{which}")
     def close_all(which: str, request: Request):

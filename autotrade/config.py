@@ -54,16 +54,16 @@ class Settings:
     entry_order_timeout_s: float = 5.0   # cancel a buy that hasn't filled after this long
 
     # --- Exits (None means "not set", no automatic exit) --------------------
-    # Percent of your entry price: stop_loss_pct = 5 sells if the premium falls 5% below
+    # Percent of your entry price: stop_loss_pct = 10 sells if the premium falls 10% below
     # what you paid. Points (stop_loss_points / target_points) win if you set them.
     stop_loss_points: float | None = None
     target_points: float | None = None
-    stop_loss_pct: float | None = 5.0       # sell at a 5% loss
-    target_pct: float | None = 15.0         # sell at a 15% gain
+    stop_loss_pct: float | None = 10.0      # sell at a 10% loss
+    target_pct: float | None = 20.0         # sell at a 20% gain
     # Trailing stop-loss: once a position is up trail_start_pct, the stop follows the
     # best price seen, trail_pct below it, and never moves down. None turns it off.
-    trail_start_pct: float = 5.0
-    trail_pct: float | None = 5.0
+    trail_start_pct: float = 10.0
+    trail_pct: float | None = 10.0
 
     # --- Charges (Zerodha, NSE index options), used for the estimate on screen ----
     brokerage_per_order: float = 20.0      # flat per executed order

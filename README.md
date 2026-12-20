@@ -105,8 +105,8 @@ The day's loss counts booked losses plus open positions marked at the bid.
 - Profit lock: once ₹20,000 profit is booked for the day and every position
   is closed, new entries are blocked for the rest of the day. Open positions
   are never closed early because of it.
-- Each entry gets a stop-loss at a 5% loss, a target at a 15% gain, and a trailing
-  stop that starts once the trade is up 5% and follows the best price 5% below it.
+- Each entry gets a stop-loss at a 10% loss, a target at a 20% gain, and a trailing
+  stop that starts once the trade is up 10% and follows the best price 10% below it.
   Change them per trade in the positions panel, or for all trades with
   `stop_loss_pct`, `target_pct`, `trail_start_pct` and `trail_pct` (or the old
   `stop_loss_points` / `target_points`).

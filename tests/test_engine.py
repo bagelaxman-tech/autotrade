@@ -228,7 +228,7 @@ def test_default_limits():
     assert (s.capital, s.daily_loss_limit, s.auto_squareoff_loss) == (400_000, 10_000, 320_000)
     assert s.daily_loss_action == "kill"
     assert s.warn_levels == [5_000, 7_500]
-    assert (s.stop_loss_pct, s.target_pct, s.trail_pct, s.trail_start_pct) == (5, 15, 5, 5)
+    assert (s.stop_loss_pct, s.target_pct, s.trail_pct, s.trail_start_pct) == (10, 20, 10, 10)
     assert (s.profit_lock, s.profit_lock_mode) == (20_000, "day")
     assert s.price_band_pct == 3.0 and s.expected_lot_size == 65
     assert s.max_open_positions is None
@@ -471,7 +471,7 @@ def test_restart_keeps_todays_loss_and_kill_switch(tmp_path):
 
 
 def test_percent_stop_target_and_trailing(tmp_path):
-    eng, q, chain = make(tmp_path)          # defaults: stop 5%, target 15%, trailing 5% after +5%
+    eng, q, chain = make(tmp_path, stop_loss_pct=5, target_pct=15, trail_pct=5, trail_start_pct=5)
     ce = chain.atm(TUE, 24010, "CE")
     quote(q, ce, 100.0)
     assert eng.tap("BUY", "CE")["ok"]

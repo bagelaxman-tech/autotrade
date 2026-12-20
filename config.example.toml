@@ -23,10 +23,10 @@ profit_lock_mode = "day"      # no new entries today ("day" total or one "trade"
 
 # Automatic exits, as a percent of your entry price. Points (stop_loss_points /
 # target_points) win if you set them instead. Each can also be changed per trade on screen.
-stop_loss_pct = 5            # sell at a 5% loss
-target_pct = 15              # sell at a 15% gain
-trail_start_pct = 5          # trailing stop starts once you are up 5%...
-trail_pct = 5                # ...and follows the best price, 5% below it
+stop_loss_pct = 10           # sell at a 10% loss
+target_pct = 20              # sell at a 20% gain
+trail_start_pct = 10         # trailing stop starts once you are up 10%...
+trail_pct = 10               # ...and follows the best price, 10% below it
 # Old point-based exits (uncomment to use instead of the percents):
 # 1 point on 1 lot = ₹65. Comment out to turn off.
 # stop_loss_points = 15       # ₹975 per lot

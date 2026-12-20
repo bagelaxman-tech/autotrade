@@ -391,3 +391,37 @@ def test_close_all_by_type(tmp_path):
     assert not eng.risk.halted                       # trading still allowed
     clock["m"] += 1
     assert eng.tap("BUY", "CE")["ok"]
+
+
+def test_price_offset_buttons(tmp_path):
+    from autotrade.pricing import offset_limit
+    assert offset_limit("BUY", 99.5, 100.5, 100.0, 0.05, 5, 3, 3) == 105.0
+    assert offset_limit("BUY", 99.5, 100.5, 100.0, 0.05, -5, 3, 3) == 95.0
+    assert offset_limit("SELL", 99.5, 100.5, 100.0, 0.05, -10, 3, 3) == 90.0
+    with pytest.raises(PriceRejected):          # buying into a thin book: offer 10% away
+        offset_limit("BUY", 99.0, 110.0, 100.0, 0.05, 10, 3, 3)
+
+    eng, q, chain = make(tmp_path)
+    clock = {"m": 0.0}
+    eng.mono = lambda: clock["m"]
+    c = chain._by_key[(TUE, 24000, "PE")]
+    quote(q, c, 100.0)
+    r = eng.tap_contract("BUY", c.token, "PE", 5)          # +5: fills at the offer
+    assert r["ok"] and r["status"] == "COMPLETE" and eng.positions[c.token].avg_price == 100.5
+    clock["m"] += 1
+    r = eng.tap_contract("BUY", c.token, "PE", -5)         # -5: waits at 95
+    assert r["status"] == "OPEN" and r["order"].limit == 95.0 and r["order"].reason == "limit -5"
+    clock["m"] += 30
+    eng.monitor()
+    assert eng.broker.open_orders                          # your limit is not timed out
+    quote(q, c, 94.0)                                       # market comes down to it
+    eng.monitor()
+    assert not eng.broker.open_orders and eng.positions[c.token].qty == 130
+    clock["m"] += 1
+    r = eng.tap_contract("SELL", c.token, "PE", 10)        # +10: sell waits at 104
+    assert r["status"] == "OPEN" and r["order"].limit == 104.0
+    clock["m"] += 5
+    eng.monitor()
+    assert eng.broker.open_orders[r["order_id"]].limit == 104.0   # not re-priced
+    assert eng.cancel_order(r["order_id"])["ok"] and not eng.broker.open_orders
+    assert not eng.tap_contract("BUY", c.token, "PE", 0)["ok"]

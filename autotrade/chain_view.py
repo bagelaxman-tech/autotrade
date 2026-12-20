@@ -101,11 +101,18 @@ def register(app, st, check_token) -> None:
             raise HTTPException(404, "Use ce, pe or all")
         return st.engine.close_all(opt)
 
-    @app.post("/api/chain/tap/{action}/{token}/{opt}")
-    def chain_tap(action: str, token: int, opt: str, request: Request):
+    @app.post("/api/cancel/{order_id}")
+    def cancel(order_id: str, request: Request):
         check_token(request)
         if st.engine is None:
             raise HTTPException(409, "Log in first")
-        res = st.engine.tap_contract(action.upper(), token, opt.upper())
+        return st.engine.cancel_order(order_id)
+
+    @app.post("/api/chain/tap/{action}/{token}/{opt}")
+    def chain_tap(action: str, token: int, opt: str, request: Request, offset: float | None = None):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        res = st.engine.tap_contract(action.upper(), token, opt.upper(), offset)
         res.pop("order", None)
         return res

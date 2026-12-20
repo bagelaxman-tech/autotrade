@@ -14,7 +14,7 @@ from .market_calendar import MarketCalendar, now_ist
 from .config import Settings
 from .instruments import Contract, ContractTypeMismatch, OptionChain, verify_type
 from .market import QuoteStore
-from .pricing import PriceRejected, limit_price, round_to_tick
+from .pricing import PriceRejected, limit_price, offset_limit, round_to_tick
 from .risk import Refused, RiskManager
 
 FORCED = ("auto-sell", "kill switch")
@@ -140,10 +140,13 @@ class Engine:
                 return self._refuse("Unknown key")
             return self._buy(option_type) if action == "BUY" else self._sell(option_type, "tap")
 
-    def tap_contract(self, action: str, token: int, option_type: str) -> dict:
-        """One tap on a specific strike (option chain). option_type is the column tapped."""
+    def tap_contract(self, action: str, token: int, option_type: str, offset: float | None = None) -> dict:
+        """One tap on a specific strike (option chain). option_type is the column tapped.
+        offset: limit at last price + offset points; None prices off the bid/offer as usual."""
         with self.lock:
-            self._log("tap", action=action, option_type=option_type, token=token)
+            self._log("tap", action=action, option_type=option_type, token=token, offset=offset)
+            if offset is not None and (offset == 0 or abs(offset) > 50):
+                return self._refuse("Price offset must be between -50 and +50 points, and not 0")
             if option_type not in ("CE", "PE") or action not in ("BUY", "SELL"):
                 return self._refuse("Unknown key")
             try:
@@ -151,10 +154,23 @@ class Engine:
             except KeyError:
                 return self._refuse("That contract is not in today's Nifty instrument list")
             if action == "BUY":
-                return self._buy(option_type, token)
-            return self._sell(option_type, "tap", token)
+                return self._buy(option_type, token, offset)
+            return self._sell(option_type, "tap", token, offset)
 
-    def _buy(self, opt: str, token: int | None = None) -> dict:
+    def _price(self, side, c, q, offset):
+        if offset is None:
+            return limit_price(side, q.bid, q.ask, q.ltp, c.tick_size, self.s.limit_offset_ticks,
+                               self.s.price_band_pct, self.s.price_band_min_ticks)
+        if q is None:
+            raise PriceRejected("No live price for this contract yet")
+        return offset_limit(side, q.bid, q.ask, q.ltp, c.tick_size, offset,
+                            self.s.price_band_pct, self.s.price_band_min_ticks)
+
+    @staticmethod
+    def _reason(offset):
+        return "tap" if offset is None else f"limit {offset:+g}"
+
+    def _buy(self, opt: str, token: int | None = None, offset: float | None = None) -> dict:
         spot = self.spot()
         if spot is None:
             return self._refuse("No live Nifty price yet")
@@ -178,14 +194,13 @@ class Engine:
                                   open_positions=len(self.positions) + self._pending_entries(),
                                   day_loss=self.day_loss(), now=self.clock(),
                                   wall=self.wall(), mono=self.mono())
-            price = limit_price("BUY", q.bid, q.ask, q.ltp, c.tick_size,
-                                self.s.limit_offset_ticks, self.s.price_band_pct, self.s.price_band_min_ticks)
+            price = self._price("BUY", c, q, offset)
             self.risk.record("BUY", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch, ValueError) as e:
             return self._refuse(str(e), option_type=opt)
-        return self._send(c, "BUY", qty, price, "tap", ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
+        return self._send(c, "BUY", qty, price, self._reason(offset), ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
 
-    def _sell(self, opt: str, reason: str, token: int | None = None) -> dict:
+    def _sell(self, opt: str, reason: str, token: int | None = None, offset: float | None = None) -> dict:
         held = [p for p in self.positions.values() if p.contract.option_type == opt]
         if token is not None:
             held = [p for p in held if p.contract.token == token]
@@ -203,12 +218,22 @@ class Engine:
         try:
             verify_type(p.contract, opt)
             self.risk.check_exit(option_type=opt, quote=q, wall=self.wall(), mono=self.mono())
-            price = limit_price("SELL", q.bid, q.ask, q.ltp, p.contract.tick_size,
-                                self.s.limit_offset_ticks, self.s.price_band_pct, self.s.price_band_min_ticks)
+            price = self._price("SELL", p.contract, q, offset)
             self.risk.record("SELL", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch) as e:
             return self._refuse(str(e), option_type=opt)
+        reason = reason if offset is None else self._reason(offset)
         return self._send(p.contract, "SELL", qty, price, reason, ltp=q.ltp, bid=q.bid, ask=q.ask)
+
+    def cancel_order(self, order_id: str) -> dict:
+        with self.lock:
+            o = self.broker.open_orders.get(order_id)
+            if not o:
+                return self._refuse("That order is no longer open")
+            self.broker.cancel(order_id)
+            self._log("cancel", order_id=order_id, reason="cancelled by you")
+            self._event("order", f"Cancelled {o.side.lower()} {o.contract.label} at ₹{o.limit:.2f}")
+            return {"ok": True}
 
     def _forced_exit(self, p: Position, reason: str) -> Order | None:
         """Exit for stop-loss, target, kill switch, auto-sell: no band check, must go."""
@@ -329,13 +354,16 @@ class Engine:
             # re-price working exits every second until filled; cancel buys that didn't fill
             now = self.mono()
             for oid, o in list(self.broker.open_orders.items()):
-                if o.side == "BUY" and now - self._placed.get(oid, now) >= self.s.entry_order_timeout_s:
+                if (o.side == "BUY" and o.reason == "tap"
+                        and now - self._placed.get(oid, now) >= self.s.entry_order_timeout_s):
                     self.broker.cancel(oid)
                     self._log("cancel", order_id=oid, reason="entry not filled in time")
                     self._event("warn", f"Buy {o.contract.label} at ₹{o.limit:.2f} didn't fill in "
                                         f"{self.s.entry_order_timeout_s:g}s, so it was cancelled")
             for oid, o in list(self.broker.open_orders.items()):
-                if o.side == "SELL" and now - self._last_reprice.get(oid, 0) >= 1.0:
+                # your own limit orders (chain -10..+10) wait at your price; exits get re-priced
+                if (o.side == "SELL" and not o.reason.startswith("limit")
+                        and now - self._last_reprice.get(oid, 0) >= 1.0):
                     q = self.quotes.get(o.contract.token)
                     if q and q.bid:
                         t = o.contract.tick_size

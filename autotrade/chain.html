@@ -67,8 +67,14 @@
   td.ltp { min-width:118px; }
   td.ltp .acts { left:4px; }
   tr:hover .acts { display:flex; }
-  .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; width:24px; height:22px; color:#fff; cursor:pointer; }
-  .acts .B { background:var(--buy); } .acts .S { background:var(--sell); }
+  .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; min-width:24px; height:22px; color:#fff; cursor:pointer; padding:0 4px; }
+  .acts button.B { background:var(--buy); } .acts button.S { background:var(--sell); }
+  .acts .grp { display:flex; gap:2px; align-items:center; border-radius:4px; }
+  .acts .grp .off { display:none; font-size:11px; min-width:28px; }
+  .acts .grp .off.B { background:#e6efff; color:var(--buy); } .acts .grp .off.S { background:#fde9e7; color:var(--sell); }
+  .acts .grp:hover { background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.18); padding:2px; z-index:3; }
+  .acts .grp:hover .off { display:inline-block; }
+  .acts .grp:hover ~ .grp, .acts:has(.grp:hover) .grp:not(:hover) { display:none; }
   .held { display:inline-block; font-size:10px; font-weight:700; padding:0 4px; border-radius:3px; color:#fff; margin:0 4px; }
   .held.ce { background:var(--ce); } .held.pe { background:var(--pe); }
   tr.spotline td { padding:0; border:0; height:20px; background:#fff !important; }
@@ -163,11 +169,12 @@ function flash(msg, bad) {
   f.style.display = "block"; clearTimeout(f._t); f._t = setTimeout(() => f.style.display = "none", 3500);
 }
 
-async function tap(action, token, opt) {
+async function tap(action, token, opt, offset) {
   if (state.busy) return;              // this tap's own request is still running
   state.busy = true;
   try {
-    const r = await fetch(`/api/chain/tap/${action}/${token}/${opt}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+    const q = offset == null ? "" : `?offset=${offset}`;
+    const r = await fetch(`/api/chain/tap/${action}/${token}/${opt}${q}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
     const j = await r.json();
     if (j.ok) flash(`${action} ${opt === "CE" ? "CALL" : "PUT"}: order ${j.order_id} ${j.status}`, false);
     else flash(j.error || j.detail || "Refused", true);
@@ -213,10 +220,19 @@ function buildRows(d) {
       if (c.k === "ltp" && r[opt]) {
         const acts = document.createElement("div"); acts.className = "acts";
         for (const a of ["B", "S"]) {
-          const b = document.createElement("button"); b.className = a; b.textContent = a;
-          b.title = `${a === "B" ? "Buy" : "Sell"} ${r.strike} ${opt === "CE" ? "CALL" : "PUT"}`;
-          b.addEventListener("click", ev => { ev.stopPropagation(); tap(a === "B" ? "BUY" : "SELL", r[opt].token, opt); });
-          acts.appendChild(b);
+          const act = a === "B" ? "BUY" : "SELL", name = `${r.strike} ${opt === "CE" ? "CALL" : "PUT"}`;
+          const grp = document.createElement("span"); grp.className = "grp " + a;
+          const mk = (label, off, cls, title) => {
+            const b = document.createElement("button"); b.className = cls; b.textContent = label; b.title = title;
+            b.addEventListener("click", ev => { ev.stopPropagation(); tap(act, r[opt].token, opt, off); });
+            return b;
+          };
+          for (const o of [-10, -5, -1]) grp.appendChild(mk(String(o), o, "off " + a,
+            `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
+          grp.appendChild(mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`));
+          for (const o of [1, 5, 10]) grp.appendChild(mk("+" + o, o, "off " + a,
+            `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
+          acts.appendChild(grp);
         }
         td.appendChild(acts);
       }
@@ -325,7 +341,8 @@ function colored(text, v) { const s = document.createElement("span"); s.textCont
 function renderDock() {
   const s = lastState, box = $("dockb"); if (!s) return;
   const pos0 = [...s.positions.CE, ...s.positions.PE];
-  const k0 = dockTab === "pos" && pos0.length ? "pos:" + pos0.map(p => p.token + "x" + p.qty).join(",") : null;
+  const k0 = dockTab === "pos" && pos0.length ? "pos:" + pos0.map(p => p.token + "x" + p.qty).join(",")
+           : dockTab === "orders" && s.open_orders.length ? "ord:" + s.open_orders.map(o => o.id).join(",") : null;
   if (!(k0 && box.dataset.key === k0)) { box.innerHTML = ""; box.dataset.key = ""; }
   const pos = [...s.positions.CE, ...s.positions.PE];
   if (dockTab === "pos") {
@@ -351,8 +368,22 @@ function renderDock() {
       s.trades.map(t => [instr(t.label, t.option_type), t.lots, fx(t.entry, 2), fx(t.exit, 2), t.reason === "tap" ? "your tap" : t.reason, t.t, colored(rs(t.pnl), t.pnl)])));
   } else {
     if (!s.open_orders.length) { box.innerHTML = '<div class="empty" style="padding:16px">No open orders</div>'; return; }
-    box.appendChild(table(["Order", "Side", "Instrument", "Qty", "Limit", "Why"],
-      s.open_orders.map(o => [o.id, o.side, o.label, o.qty, fx(o.limit, 2), o.reason])));
+    const okey = "ord:" + s.open_orders.map(o => o.id).join(",");
+    if (box.dataset.key === okey) {        // same orders: refresh limits in place so Cancel stays put
+      box.querySelectorAll("tbody tr").forEach((tr, i) => { tr.cells[4].textContent = fx(s.open_orders[i].limit, 2); });
+      return;
+    }
+    box.dataset.key = okey;
+    box.appendChild(table(["Order", "Side", "Instrument", "Qty", "Limit", "Why", ""],
+      s.open_orders.map(o => {
+        const cb = document.createElement("button"); cb.className = "exitb"; cb.textContent = "Cancel";
+        cb.addEventListener("click", async () => {
+          cb.disabled = true;
+          const r = await fetch(`/api/cancel/${encodeURIComponent(o.id)}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+          const j = await r.json(); flash(j.ok ? `Cancelled ${o.id}` : (j.error || j.detail), !j.ok); refreshState();
+        });
+        return [o.id, o.side, o.label, o.qty, fx(o.limit, 2), o.reason, cb];
+      })));
   }
 }
 async function refreshState() {

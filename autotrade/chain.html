@@ -20,10 +20,34 @@
   .cols { display:flex; gap:10px; margin-left:auto; color:#555; }
   a { color:var(--buy); text-decoration:none; }
   table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
-  thead th { position:sticky; top:49px; z-index:4; background:#fafbfc; font-weight:500; color:#666;
+  :root { --top:49px; }
+  thead th { position:sticky; top:var(--top); z-index:4; background:#fafbfc; font-weight:500; color:#666;
              padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; font-size:12px; }
-  thead tr.sides th { top:49px; font-size:12px; font-weight:700; letter-spacing:.04em; text-align:center; background:#fff; }
-  thead tr.heads th { top:75px; }
+  thead tr.sides th { top:var(--top); font-size:12px; font-weight:700; letter-spacing:.04em; text-align:center; background:#fff; }
+  thead tr.heads th { top:calc(var(--top) + 26px); }
+  .bar { flex-direction:column; align-items:stretch; gap:8px; }
+  .bar .row { display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  .sum { display:flex; gap:22px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  .sum .k { color:var(--muted); font-size:11px; display:block; }
+  .sum b { font-size:15px; font-variant-numeric:tabular-nums; }
+  .meter { width:140px; height:6px; background:#eceff2; border-radius:3px; position:relative; display:inline-block; vertical-align:middle; }
+  .meter i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; }
+  .killb { margin-left:auto; font:600 12px system-ui, sans-serif; color:var(--down); background:#fff; border:1px solid var(--down); border-radius:3px; padding:6px 10px; cursor:pointer; }
+  .alert { color:#fff; background:var(--down); padding:4px 10px; border-radius:3px; font-weight:600; }
+  .alert.ok { background:var(--up); }
+  body { padding-bottom:var(--dock, 40px); }
+  #dock { position:fixed; left:0; right:0; bottom:0; z-index:6; background:#fff; border-top:2px solid #d5d8dd; box-shadow:0 -4px 12px rgba(0,0,0,.06); }
+  #dock .dh { display:flex; gap:14px; align-items:center; padding:7px 16px; cursor:pointer; user-select:none; }
+  #dock .dh .tabs button { font:600 12px system-ui, sans-serif; background:none; border:0; padding:3px 8px; cursor:pointer; color:#666; border-radius:3px; }
+  #dock .dh .tabs button.on { background:#eef4ff; color:var(--ce); }
+  #dock .db { max-height:32vh; overflow:auto; border-top:1px solid var(--line); }
+  #dock.closed .db { display:none; }
+  #dock table td, #dock table th { text-align:right; }
+  #dock table td:first-child, #dock table th:first-child { text-align:left; }
+  #dock thead th { position:static; }
+  .tag { display:inline-block; font-size:10px; font-weight:700; padding:1px 5px; border-radius:3px; color:#fff; margin-right:6px; }
+  .tag.CE { background:var(--ce); } .tag.PE { background:var(--pe); }
+  .exitb { font:600 11px system-ui, sans-serif; color:#fff; background:var(--sell); border:0; border-radius:3px; padding:3px 8px; cursor:pointer; }
   th.calls { color:var(--ce); border-bottom:2px solid var(--ce); }
   th.puts { color:var(--pe); border-bottom:2px solid var(--pe); }
   td { padding:5px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; position:relative; }
@@ -49,12 +73,13 @@
                              font-size:11px; font-weight:600; padding:2px 10px; border-radius:10px; white-space:nowrap; z-index:3; }
   thead th.strike { text-align:center; }
   .hide-greeks .g, .hide-iv .iv, .hide-vol .vol, .hide-ba .ba, .hide-oichg .oic { display:none; }
-  #flash { position:fixed; right:16px; bottom:16px; padding:10px 14px; border-radius:4px; color:#fff; display:none; max-width:420px; z-index:9; }
+  #flash { position:fixed; right:16px; bottom:calc(var(--dock, 40px) + 8px); padding:10px 14px; border-radius:4px; color:#fff; display:none; max-width:420px; z-index:9; }
   .empty { padding:60px; text-align:center; color:var(--muted); }
 </style>
 </head>
 <body>
-<div class="bar">
+<div class="bar" id="bar">
+ <div class="row">
   <span class="u">NIFTY</span>
   <select id="expiry" aria-label="Expiry"></select>
   <span><b id="spot">–</b> <span id="spotchg" class="muted"></span></span>
@@ -71,6 +96,17 @@
     </select>
     <a href="/">← One-tap screen</a>
   </div>
+ </div>
+ <div class="row sum" id="sum">
+  <span><span class="k">Day P&amp;L</span><b id="s-total">–</b></span>
+  <span><span class="k">Booked</span><b id="s-real">–</b></span>
+  <span><span class="k">Open</span><b id="s-unreal">–</b></span>
+  <span><span class="k">Loss vs ₹<span id="s-lim"></span> kill switch</span><span class="meter"><i id="s-lossbar" style="background:var(--down)"></i></span> <span id="s-loss"></span></span>
+  <span><span class="k">Profit vs ₹<span id="s-plock"></span> lock</span><span class="meter"><i id="s-profbar" style="background:var(--up)"></i></span> <span id="s-prof"></span></span>
+  <span><span class="k">Trades (won / lost)</span><b id="s-trades">–</b></span>
+  <span id="s-alert"></span>
+  <button class="killb" id="kill" title="Cancel open buys and exit every position">KILL SWITCH</button>
+ </div>
 </div>
 <table id="tbl">
   <thead>
@@ -79,6 +115,14 @@
   </thead>
   <tbody id="body"><tr><td class="empty" colspan="40">Loading…</td></tr></tbody>
 </table>
+<div id="dock">
+  <div class="dh" id="dockh">
+    <span class="tabs"><button data-t="pos" class="on">Positions (<span id="n-pos">0</span>)</button><button data-t="trades">Closed today (<span id="n-tr">0</span>)</button><button data-t="orders">Open orders (<span id="n-ord">0</span>)</button></span>
+    <span class="muted" id="dock-tot"></span>
+    <span class="muted" style="margin-left:auto" id="dock-tog">Hide ▾</span>
+  </div>
+  <div class="db" id="dockb"></div>
+</div>
 <div id="flash"></div>
 <script>
 const TOKEN = "__TOKEN__";
@@ -119,7 +163,7 @@ async function tap(action, token, opt) {
     if (j.ok) flash(`${action} ${opt === "CE" ? "CALL" : "PUT"}: order ${j.order_id} ${j.status}`, false);
     else flash(j.error || j.detail || "Refused", true);
   } catch (e) { flash("Could not reach the app", true); }
-  finally { state.busy = false; refresh(); }
+  finally { state.busy = false; refresh(); refreshState(); }
 }
 
 function heads() {
@@ -229,8 +273,98 @@ async function refresh() {
   if (keyset !== state.keyset) { buildRows(d); state.keyset = keyset; }
   fill(d);
 }
+// ---- positions dock and day summary -------------------------------------------
+const rs = v => v == null ? "–" : (v < 0 ? "-₹" : "₹") + Math.abs(v).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const sign = (el, v) => { el.classList.toggle("up", v > 0); el.classList.toggle("down", v < 0); };
+let dockTab = "pos", lastState = null;
+document.querySelectorAll("#dockh .tabs button").forEach(b => b.addEventListener("click", ev => {
+  ev.stopPropagation(); dockTab = b.dataset.t;
+  document.querySelectorAll("#dockh .tabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("dock").classList.remove("closed"); renderDock(); sizeDock();
+}));
+$("dockh").addEventListener("click", () => { $("dock").classList.toggle("closed"); sizeDock(); });
+$("kill").addEventListener("click", async () => {
+  const r = await fetch("/api/kill", {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+  flash(r.ok ? "Kill switch: cancelling buys and exiting everything" : "Kill switch failed", !r.ok); refreshState();
+});
+function sizeDock() {
+  document.documentElement.style.setProperty("--dock", $("dock").offsetHeight + 8 + "px");
+  document.documentElement.style.setProperty("--top", $("bar").offsetHeight + "px");
+  $("dock-tog").textContent = $("dock").classList.contains("closed") ? "Show ▴" : "Hide ▾";
+}
+function table(heads, rows) {
+  const t = document.createElement("table"); const h = t.createTHead().insertRow();
+  heads.forEach(x => { const th = document.createElement("th"); th.textContent = x; h.appendChild(th); });
+  const b = t.createTBody(); rows.forEach(r => { const tr = b.insertRow(); r.forEach(c => { const td = tr.insertCell(); if (c instanceof Node) td.appendChild(c); else td.textContent = c; }); });
+  return t;
+}
+function instr(label, opt) {
+  const f = document.createDocumentFragment(); const t = document.createElement("span");
+  t.className = "tag " + opt; t.textContent = opt === "CE" ? "CALL" : "PUT"; f.appendChild(t); f.appendChild(document.createTextNode(label)); return f;
+}
+function colored(text, v) { const s = document.createElement("span"); s.textContent = text; sign(s, v); return s; }
+function renderDock() {
+  const s = lastState, box = $("dockb"); if (!s) return;
+  const pos0 = [...s.positions.CE, ...s.positions.PE];
+  const k0 = dockTab === "pos" && pos0.length ? "pos:" + pos0.map(p => p.token + "x" + p.qty).join(",") : null;
+  if (!(k0 && box.dataset.key === k0)) { box.innerHTML = ""; box.dataset.key = ""; }
+  const pos = [...s.positions.CE, ...s.positions.PE];
+  if (dockTab === "pos") {
+    if (!pos.length) { box.innerHTML = '<div class="empty" style="padding:16px">No open positions</div>'; return; }
+    const key = "pos:" + pos.map(p => p.token + "x" + p.qty).join(",");
+    if (box.dataset.key === key) {           // same positions: update numbers in place so Exit buttons stay put
+      const trs = box.querySelectorAll("tbody tr");
+      pos.forEach((p, i) => { const c = trs[i].cells;
+        c[4].textContent = fx(p.mark, 2); c[5].replaceChildren(colored(pct(p.chg_pct), p.chg_pct));
+        c[8].replaceChildren(colored(rs(p.pnl), p.pnl)); });
+      return;
+    }
+    box.dataset.key = key;
+    box.appendChild(table(["Instrument", "Lots", "Qty", "Avg", "LTP", "Chg %", "Stop-loss", "Target", "P&L", ""], pos.map(p => {
+      const ex = document.createElement("button"); ex.className = "exitb"; ex.textContent = "Exit";
+      ex.title = `Sell ${p.lots} lot at the bid`; ex.addEventListener("click", () => tap("SELL", p.token, p.option_type));
+      return [instr(p.label, p.option_type), p.lots, p.qty, fx(p.avg, 2), fx(p.mark, 2), colored(pct(p.chg_pct), p.chg_pct),
+              p.stop ? fx(p.stop, 2) : "not set", p.target ? fx(p.target, 2) : "not set", colored(rs(p.pnl), p.pnl), ex];
+    })));
+  } else if (dockTab === "trades") {
+    if (!s.trades.length) { box.innerHTML = '<div class="empty" style="padding:16px">No closed trades today</div>'; return; }
+    box.appendChild(table(["Instrument", "Lots", "Entry", "Exit", "Why", "Time", "P&L"],
+      s.trades.map(t => [instr(t.label, t.option_type), t.lots, fx(t.entry, 2), fx(t.exit, 2), t.reason === "tap" ? "your tap" : t.reason, t.t, colored(rs(t.pnl), t.pnl)])));
+  } else {
+    if (!s.open_orders.length) { box.innerHTML = '<div class="empty" style="padding:16px">No open orders</div>'; return; }
+    box.appendChild(table(["Order", "Side", "Instrument", "Qty", "Limit", "Why"],
+      s.open_orders.map(o => [o.id, o.side, o.label, o.qty, fx(o.limit, 2), o.reason])));
+  }
+}
+async function refreshState() {
+  let s; try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
+  if (!s.logged_in) return;
+  lastState = s;
+  const total = s.realized + s.unrealized, L = s.limits;
+  $("s-total").textContent = rs(total); sign($("s-total"), total);
+  $("s-real").textContent = rs(s.realized); sign($("s-real"), s.realized);
+  $("s-unreal").textContent = rs(s.unrealized); sign($("s-unreal"), s.unrealized);
+  const lim = L.daily_loss_action === "kill" ? L.daily_loss_limit : L.auto_squareoff_loss;
+  $("s-lim").textContent = lim.toLocaleString("en-IN");
+  $("s-lossbar").style.width = Math.min(100, s.day_loss / lim * 100) + "%"; $("s-loss").textContent = rs(s.day_loss);
+  if (s.profit_lock) {
+    $("s-plock").textContent = s.profit_lock.toLocaleString("en-IN");
+    $("s-profbar").style.width = Math.max(0, Math.min(100, s.realized / s.profit_lock * 100)) + "%";
+    $("s-prof").textContent = rs(Math.max(0, s.realized));
+  }
+  const sm = s.summary; $("s-trades").textContent = `${sm.closed} (${sm.wins} / ${sm.losses})`;
+  const al = $("s-alert"); al.textContent = ""; al.className = "";
+  if (s.entries_blocked) { al.textContent = s.entries_blocked.startsWith("Profit") ? "Profit lock on: no new entries today" : "New entries blocked today"; al.className = s.entries_blocked.startsWith("Profit") ? "alert ok" : "alert"; al.title = s.entries_blocked; }
+  const pos = [...s.positions.CE, ...s.positions.PE];
+  $("n-pos").textContent = pos.length; $("n-tr").textContent = s.trades.length; $("n-ord").textContent = s.open_orders.length;
+  const open = pos.reduce((a, p) => a + (p.pnl || 0), 0);
+  $("dock-tot").textContent = pos.length ? `Open P&L ${rs(open)}` : "";
+  renderDock(); sizeDock();
+}
 applyCols();
 setInterval(refresh, 1000); refresh();
+setInterval(refreshState, 1000); refreshState();
+window.addEventListener("resize", sizeDock);
 </script>
 </body>
 </html>

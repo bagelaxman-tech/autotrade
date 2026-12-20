@@ -41,6 +41,7 @@ class Engine:
         self.risk = RiskManager(settings, self.cal)
         self.positions: dict[int, Position] = {}
         self.realized = 0.0
+        self.trades: list[dict] = []   # every closing sell today, for the summary
         self.best_trade = 0.0          # biggest profit from one closed position today
         self._trade_pnl: dict[int, float] = {}
         self.profit_locked: str | None = None
@@ -251,6 +252,9 @@ class Engine:
             p = self.positions[c.token]
             pnl = (px - p.avg_price) * o.qty
             self.realized += pnl
+            self.trades.append({"t": self.clock().strftime("%H:%M:%S"), "label": c.label,
+                                "option_type": c.option_type, "lots": lots, "entry": round(p.avg_price, 2),
+                                "exit": px, "pnl": round(pnl, 2), "reason": o.reason})
             self._trade_pnl[c.token] = self._trade_pnl.get(c.token, 0.0) + pnl
             p.qty -= o.qty
             if p.qty <= 0:
@@ -335,7 +339,11 @@ class Engine:
             cols = {"CE": [], "PE": []}
             for p in self.positions.values():
                 m = self.mark(p.contract.token)
+                q = self.quotes.get(p.contract.token)
                 cols[p.contract.option_type].append({
+                    "token": p.contract.token, "option_type": p.contract.option_type,
+                    "symbol": p.contract.tradingsymbol,
+                    "chg_pct": round((q.ltp - q.close) / q.close * 100, 2) if q and q.close else None,
                     "label": p.contract.label, "qty": p.qty, "lots": p.qty // p.contract.lot_size,
                     "avg": p.avg_price, "mark": m, "stop": p.stop, "target": p.target,
                     "pnl": round((m - p.avg_price) * p.qty, 2) if m is not None else None})
@@ -370,6 +378,12 @@ class Engine:
                            "auto_squareoff_loss": self.s.auto_squareoff_loss,
                            "capital": self.s.capital},
                 "entries_blocked": self.risk.entries_blocked_reason or self.profit_locked,
+                "trades": self.trades[-50:][::-1],
+                "summary": {"closed": len(self.trades),
+                            "wins": sum(1 for t in self.trades if t["pnl"] > 0),
+                            "losses": sum(1 for t in self.trades if t["pnl"] <= 0),
+                            "best": max((t["pnl"] for t in self.trades), default=None),
+                            "worst": min((t["pnl"] for t in self.trades), default=None)},
                 "halted": self.risk.halted, "profit_lock": self.s.profit_lock,
                 "banners": banners, "events": self.events[-40:][::-1],
                 "open_orders": [{"id": o.order_id, "side": o.side, "label": o.contract.label,

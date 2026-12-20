@@ -308,3 +308,17 @@ def test_profit_lock_trade_mode(tmp_path):
     eng.risk._last_tap.clear(); eng.risk._recent.clear(); quote(q, ce, 130.0); eng.tap("BUY", "CE")
     quote(q, ce, 150.0); eng.risk._last_tap.clear(); eng.risk._recent.clear(); eng.tap("SELL", "CE")   # ₹1,235 trade
     assert eng.profit_locked and "one trade" in eng.profit_locked
+
+
+def test_state_has_positions_trades_and_summary(tmp_path):
+    eng, q, chain = make(tmp_path, max_open_positions=5)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0); eng.tap("BUY", "CE")
+    st = eng.state()
+    p = st["positions"]["CE"][0]
+    assert p["token"] == ce.token and p["option_type"] == "CE"
+    quote(q, ce, 130.0); eng.risk._last_tap.clear(); eng.risk._recent.clear()
+    eng.tap_contract("SELL", ce.token, "CE")
+    st = eng.state()
+    assert st["summary"] == {"closed": 1, "wins": 1, "losses": 0, "best": 585.0, "worst": 585.0}
+    assert st["trades"][0]["reason"] == "tap" and st["trades"][0]["pnl"] == 585.0

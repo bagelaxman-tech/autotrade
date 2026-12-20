@@ -58,3 +58,21 @@ def test_tap_any_strike_with_same_checks(tmp_path):
     time.sleep(0.8)   # past the double-tap guard
     r = c.post(f"/api/chain/tap/sell/{otm_pe}/PE", headers=h).json()
     assert r["ok"], r
+
+
+def test_lots_picker_buys_and_sells_that_many_lots(tmp_path):
+    app, c = client(tmp_path)
+    tok = app.state.st.token
+    d = c.get("/api/chain?strikes=3").json()
+    assert d["max_lots"] == 10
+    atm = next(r for r in d["rows"] if r["atm"])["CE"]["token"]
+    h = {"x-autotrade-token": tok}
+    assert c.post(f"/api/chain/tap/BUY/{atm}/CE?lots=11", headers=h).json()["ok"] is False
+    r = c.post(f"/api/chain/tap/BUY/{atm}/CE?lots=10", headers=h).json()
+    assert r["ok"], r
+    time.sleep(1.2)
+    pos = c.get("/api/state").json()["positions"]["CE"]
+    assert pos and pos[0]["lots"] == 10 and pos[0]["qty"] == 650
+    assert c.post(f"/api/chain/tap/SELL/{atm}/CE?lots=4", headers=h).json()["ok"]
+    time.sleep(1.2)
+    assert c.get("/api/state").json()["positions"]["CE"][0]["lots"] == 6

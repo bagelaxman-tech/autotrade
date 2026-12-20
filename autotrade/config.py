@@ -47,7 +47,7 @@ class Settings:
     profit_lock_mode: str = "day"        # "day": today's booked profit; "trade": one closed trade's profit
 
     # --- Per-order guards ---------------------------------------------------
-    max_lots_per_order: int = 1
+    max_lots_per_order: int = 10          # biggest lots choice on the screen (NSE freeze is far above)
     max_open_positions: int | None = None   # None: no limit on open positions
     max_orders_per_second: int = 2
     double_tap_ms: int = 700

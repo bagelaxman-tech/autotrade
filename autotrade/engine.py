@@ -202,11 +202,15 @@ class Engine:
                 return self._refuse("Unknown key")
             return self._buy(option_type) if action == "BUY" else self._sell(option_type, "tap")
 
-    def tap_contract(self, action: str, token: int, option_type: str, offset: float | None = None) -> dict:
+    def tap_contract(self, action: str, token: int, option_type: str, offset: float | None = None,
+                     lots: int | None = None) -> dict:
         """One tap on a specific strike (option chain). option_type is the column tapped.
         offset: limit at last price + offset points; None prices off the bid/offer as usual."""
         with self.lock:
-            self._log("tap", action=action, option_type=option_type, token=token, offset=offset)
+            self._log("tap", action=action, option_type=option_type, token=token, offset=offset, lots=lots)
+            if lots is not None and not (1 <= lots <= self.s.max_lots_per_order):
+                return self._refuse(f"Lots must be 1 to {self.s.max_lots_per_order} "
+                                    "(max_lots_per_order in config.toml)")
             if offset is not None and (offset == 0 or abs(offset) > 50):
                 return self._refuse("Price offset must be between -50 and +50 points, and not 0")
             if option_type not in ("CE", "PE") or action not in ("BUY", "SELL"):
@@ -216,8 +220,8 @@ class Engine:
             except KeyError:
                 return self._refuse("That contract is not in today's Nifty instrument list")
             if action == "BUY":
-                return self._buy(option_type, token, offset)
-            return self._sell(option_type, "tap", token, offset)
+                return self._buy(option_type, token, offset, lots)
+            return self._sell(option_type, "tap", token, offset, lots)
 
     def _price(self, side, c, q, offset):
         if offset is None:
@@ -232,7 +236,8 @@ class Engine:
     def _reason(offset):
         return "tap" if offset is None else f"limit {offset:+g}"
 
-    def _buy(self, opt: str, token: int | None = None, offset: float | None = None) -> dict:
+    def _buy(self, opt: str, token: int | None = None, offset: float | None = None,
+             lots: int | None = None) -> dict:
         spot = self.spot()
         if spot is None:
             return self._refuse("No live Nifty price yet")
@@ -250,7 +255,7 @@ class Engine:
             lot = c.lot_size
             if lot != self.s.expected_lot_size:
                 self._event("warn", f"Kite lot size is {lot}, settings expected {self.s.expected_lot_size}. Using {lot}.")
-            qty = self.s.lots_per_tap * lot
+            qty = (lots or self.s.lots_per_tap) * lot
             q = self.quotes.get(c.token)
             self.risk.check_entry(contract=c, qty=qty, quote=q,
                                   open_positions=len(self.positions) + self._pending_entries(),
@@ -262,7 +267,8 @@ class Engine:
             return self._refuse(str(e), option_type=opt)
         return self._send(c, "BUY", qty, price, self._reason(offset), ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
 
-    def _sell(self, opt: str, reason: str, token: int | None = None, offset: float | None = None) -> dict:
+    def _sell(self, opt: str, reason: str, token: int | None = None, offset: float | None = None,
+              lots: int | None = None) -> dict:
         held = [p for p in self.positions.values() if p.contract.option_type == opt]
         if token is not None:
             held = [p for p in held if p.contract.token == token]
@@ -273,7 +279,7 @@ class Engine:
             return self._refuse(f"No open {kind} position to sell (this tool never sells short)")
         p = held[-1]
         free = p.qty - self._pending_sell_qty(p.contract.token)
-        qty = min(free, self.s.lots_per_tap * p.contract.lot_size)
+        qty = min(free, (lots or self.s.lots_per_tap) * p.contract.lot_size)
         if qty <= 0:
             return self._refuse("A sell order for this position is already working")
         q = self.quotes.get(p.contract.token)
@@ -644,7 +650,8 @@ class Engine:
                 "spot": spot, "price_age": round(self.wall() - q_idx.ts, 1) if q_idx else None,
                 "expiry": exp.strftime("%a %d %b") if exp else None,
                 "days_left": self.cal.trading_days_left(now.date(), exp) if exp else None,
-                "lot_size": lot, "lots_per_tap": self.s.lots_per_tap, "atm": atm,
+                "lot_size": lot, "lots_per_tap": self.s.lots_per_tap,
+                "max_lots": self.s.max_lots_per_order, "atm": atm,
                 "positions": cols, "realized": round(self.realized, 2),
                 "charges": round(self.charges, 2), "orders_executed": self.orders_executed,
                 "net_realized": round(self.net_realized(), 2),

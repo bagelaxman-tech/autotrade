@@ -66,7 +66,7 @@ def build_chain(engine, expiry: date | None = None, strikes_each_side: int = 15)
         expiry = engine.expiry()
     base = {"expiries": [e.isoformat() for e in expiries], "expiry": expiry.isoformat(),
             "expiry_label": f"{expiry:%a %d %b}", "spot": spot,
-            "lot_size": engine.chain.lot_size(expiry), "lots_per_tap": engine.s.lots_per_tap,
+            "lot_size": engine.chain.lot_size(expiry), "lots_per_tap": engine.s.lots_per_tap, "max_lots": engine.s.max_lots_per_order,
             "mode": "PRACTICE" if engine.s.dry_run else "LIVE", "rows": []}
     if spot is None:
         return base
@@ -164,10 +164,11 @@ def register(app, st, check_token) -> None:
         return st.engine.cancel_order(order_id)
 
     @app.post("/api/chain/tap/{action}/{token}/{opt}")
-    def chain_tap(action: str, token: int, opt: str, request: Request, offset: float | None = None):
+    def chain_tap(action: str, token: int, opt: str, request: Request, offset: float | None = None,
+                  lots: int | None = None):
         check_token(request)
         if st.engine is None:
             raise HTTPException(409, "Log in first")
-        res = st.engine.tap_contract(action.upper(), token, opt.upper(), offset)
+        res = st.engine.tap_contract(action.upper(), token, opt.upper(), offset, lots)
         res.pop("order", None)
         return res

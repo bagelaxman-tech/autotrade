@@ -3,7 +3,7 @@
 dry_run = true                # practice mode: orders are logged, never sent
 
 lots_per_tap = 1              # lots of 65 per tap
-max_lots_per_order = 1
+max_lots_per_order = 10       # the lots picker on the screen goes up to this
 # max_open_positions = 2      # no limit unless set
 
 limit_offset_ticks = 1        # buy at offer + 1 tick, sell at bid - 1 tick

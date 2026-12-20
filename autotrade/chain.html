@@ -149,6 +149,21 @@
   /* ---- phones ---- */
   @media (max-width: 760px) {
     body { font-size:12px; }
+    .bar { position:static; } :root { --top:0px !important; }
+    .bar .row:first-child { row-gap:6px; }
+    .cols { margin-left:0; } .cols a { display:none; }
+    .lotpick select { font-size:16px !important; } .lotpick button { width:34px; height:32px; font-size:18px; }
+    .sum { display:grid !important; grid-template-columns:repeat(3, 1fr); gap:6px 8px !important; }
+    .sum > span:nth-child(4), .sum > span:nth-child(5) { grid-column:span 3; display:flex; align-items:center; gap:6px; }
+    .sum > span:nth-child(4) .k, .sum > span:nth-child(5) .k { display:inline; min-width:150px; }
+    .sum .meter { flex:1; }
+    .closeall { grid-column:span 3; display:grid !important; grid-template-columns:repeat(3, 1fr); gap:6px; }
+    .closeall .cab { padding:10px 2px !important; font-size:12px !important; }
+    #kill { grid-column:span 3; padding:10px !important; font-size:13px !important; }
+    #s-alert:empty { display:none; }
+    #lean ul, #lean .sec, #lean .kv { display:none; }
+    #dock .dtitle, #dock .snd { display:none; }
+    #dock .tabs button { padding:6px 6px; font-size:12px; }
     .bar { padding:6px 8px; gap:4px; }
     .bar .row { gap:8px; }
     #meta, .cols a, .leg, #c-note { display:none; }
@@ -168,6 +183,23 @@
     html, body { overflow-x:hidden; }
     #dock .db { overflow-x:auto; }
   }
+  .lotpick { display:inline-flex; align-items:center; gap:4px; font-weight:600; }
+  .lotpick select { font:700 14px system-ui, sans-serif !important; padding:2px 4px !important; }
+  .lotpick button { font:700 14px system-ui, sans-serif; width:26px; height:26px; border:1px solid #d5d8dd; background:#fff; border-radius:3px; cursor:pointer; }
+  .acts .grp .pop .sl { display:none; }
+  body.touch .acts .grp.open .pop .sl { display:flex; width:100%; justify-content:center; align-items:center; gap:10px; font-size:14px; }
+  body.touch .acts .grp.open .pop .slb { width:44px; height:40px; font:700 20px system-ui, sans-serif; border:1px solid #bbb; background:#fff !important; color:#222 !important; border-radius:6px; }
+  body.touch .acts .grp.open .pop .pc { display:block; width:100%; text-align:center; color:var(--muted); font-size:12px; margin-top:4px; }
+  .acts .grp .pop .pc { display:none; }
+  body.touch .acts .grp.open .pop .off { flex:0 0 30%; }
+  .pcard { border-bottom:1px solid var(--line); padding:8px 10px; }
+  .pc-top { display:flex; justify-content:space-between; align-items:center; font-size:13px; }
+  .pc-pnl { font-size:15px; }
+  .pc-mid { display:flex; justify-content:space-between; color:#555; margin:4px 0; }
+  .pc-ex { display:flex; gap:6px; align-items:flex-end; flex-wrap:wrap; }
+  .pc-ex label { display:flex; flex-direction:column; font-size:10px; color:var(--muted); }
+  .pc-ex .exitin { width:70px; height:32px; font-size:14px; }
+  .pc-sell { margin-left:auto; height:36px; padding:0 12px; font:700 13px system-ui, sans-serif; color:#fff; background:var(--sell); border:0; border-radius:4px; }
   .replay { background:#5b3fd6; color:#fff; font-weight:600; font-size:12px; padding:2px 8px; border-radius:3px; margin-left:6px; white-space:nowrap; }
 </style>
 </head>
@@ -180,6 +212,7 @@
   <span class="muted" id="meta"></span>
   <span class="mode" id="mode" title="Practice: no real orders. Click to switch.">PRACTICE</span>
   <span class="replay" id="replay" hidden></span>
+  <label class="lotpick" title="Lots for every BUY / SELL tap (1 lot = 65)">Lots <button type="button" id="lot-dn">−</button><select id="lots"><option>1</option></select><button type="button" id="lot-up">+</button></label>
   <span id="modebox" hidden>
     <span id="mb-live">Real orders to Kite. Type <b>LIVE</b>: <input id="mb-in" size="5" autocomplete="off"> <button id="mb-go" class="cab all">Go live</button></span>
     <span id="mb-prac" hidden><button id="mb-back" class="cab ce">Back to practice</button></span>
@@ -289,14 +322,15 @@ function flash(msg, bad) {
   f.style.display = "block"; clearTimeout(f._t); f._t = setTimeout(() => f.style.display = "none", Math.max(3500, msg.length * 60));
 }
 
-async function tap(action, token, opt, offset) {
+async function tap(action, token, opt, offset, lotsOverride) {
   if (state.busy) return;              // this tap's own request is still running
   state.busy = true;
   try {
-    const q = offset == null ? "" : `?offset=${offset}`;
+    const n = lotsOverride || LOTS();
+    const q = `?lots=${n}` + (offset == null ? "" : `&offset=${offset}`);
     const r = await fetch(`/api/chain/tap/${action}/${token}/${opt}${q}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
     const j = await r.json();
-    const what = `${action === "BUY" ? "Buy" : "Sell"} ${opt === "CE" ? "CALL" : "PUT"}`;
+    const what = `${action === "BUY" ? "Buy" : "Sell"} ${n} lot${n === 1 ? "" : "s"} ${opt === "CE" ? "CALL" : "PUT"}`;
     if (!j.ok) { flash(`${what} refused: ${j.error || j.detail || "refused"}`, true); return; }
     // Show where the order went: Positions once it fills, Open orders while it waits at its limit price.
     await refreshState();
@@ -333,6 +367,41 @@ function heads() {
 }
 const TOUCH = matchMedia("(hover: none)").matches;
 const PHONE = () => matchMedia("(max-width: 760px)").matches;
+// Lots per tap: one choice for the whole page, remembered on this device.
+const LOTS = () => Math.max(1, parseInt($("lots").value, 10) || 1);
+let maxLots = 0, lotSize = 65;
+function setMaxLots(n, size) {
+  lotSize = size || lotSize;
+  if (n === maxLots) return; maxLots = n;
+  const want = Math.min(n, parseInt(localStorage.getItem("lots") || "1", 10) || 1), sel = $("lots");
+  sel.innerHTML = ""; for (let i = 1; i <= n; i++) { const o = document.createElement("option"); o.value = i; o.textContent = i; sel.appendChild(o); }
+  sel.value = want; lotsChanged();
+}
+function lotsChanged() {
+  localStorage.setItem("lots", LOTS()); $("lots").title = `${LOTS()} lot = ${LOTS() * lotSize} qty per tap`;
+  document.querySelectorAll(".grp.open .pop").forEach(p => p._lots && p._lots());
+}
+function stepLots(d) { const v = Math.min(Math.max(1, LOTS() + d), maxLots || 1); $("lots").value = v; lotsChanged(); }
+function sheetLots(pop, act, name) {
+  let row = pop.querySelector(".sl");
+  if (!row) {
+    row = document.createElement("span"); row.className = "sl";
+    const dn = document.createElement("button"); dn.textContent = "−"; dn.className = "slb";
+    const up = document.createElement("button"); up.textContent = "+"; up.className = "slb";
+    const v = document.createElement("b"); v.className = "slv";
+    dn.addEventListener("click", ev => { ev.stopPropagation(); stepLots(-1); });
+    up.addEventListener("click", ev => { ev.stopPropagation(); stepLots(1); });
+    row.append("Lots ", dn, v, up); pop.insertBefore(row, pop.children[1]);
+    const pc = document.createElement("span"); pc.className = "pc"; pc.textContent = "Limit price, ₹ above / below the last price (not lots)";
+    pop.insertBefore(pc, row.nextSibling);
+  }
+  pop._lots = () => {
+    const n = LOTS();
+    pop.querySelector(".ttl").textContent = `${act} ${n} lot${n === 1 ? "" : "s"} · ${name}`;
+    row.querySelector(".slv").textContent = `${n}  (${n * lotSize} qty)`;
+  };
+  pop._lots();
+}
 if (TOUCH) document.body.classList.add("touch");
 function closeMenus() { document.querySelectorAll(".grp.open").forEach(g => g.classList.remove("open")); }
 document.addEventListener("click", ev => { if (!ev.target.closest(".grp")) closeMenus(); });
@@ -353,6 +422,8 @@ function applyCols() {
 ["c-greeks", "c-iv", "c-vol", "c-ba", "c-oichg"].forEach(id => $(id).addEventListener("change", applyCols));
 $("expiry").addEventListener("change", () => { state.expiry = $("expiry").value; state.keyset = ""; refresh(); });
 $("nstrikes").addEventListener("change", () => { state.keyset = ""; refresh(); });
+$("lots").addEventListener("change", lotsChanged);
+$("lot-dn").addEventListener("click", () => stepLots(-1)); $("lot-up").addEventListener("click", () => stepLots(1));
 
 function buildRows(d) {
   const body = $("body"); body.innerHTML = ""; state.cells = {};
@@ -382,7 +453,8 @@ function buildRows(d) {
           const main = mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`);
           if (TOUCH) {   // phones have no hover: the first tap opens the price sheet, the sheet's BUY/SELL sends
             const fresh = main.cloneNode(true);
-            fresh.addEventListener("click", ev => { ev.stopPropagation(); const was = grp.classList.contains("open"); closeMenus(); grp.classList.toggle("open", !was); });
+            fresh.addEventListener("click", ev => { ev.stopPropagation(); const was = grp.classList.contains("open"); closeMenus();
+              grp.classList.toggle("open", !was); if (!was) sheetLots(pop, act, name); });
             grp.appendChild(fresh);
           } else grp.appendChild(main);
           grp.appendChild(pop);
@@ -459,7 +531,8 @@ async function refresh() {
   if (d.spot == null) return;
   $("spot").textContent = d.spot.toFixed(2);
   const sc = $("spotchg"); if (d.spot_chg != null) { sc.textContent = (d.spot_chg > 0 ? "+" : "") + d.spot_chg.toFixed(2); sc.className = d.spot_chg >= 0 ? "up" : "down"; }
-  $("meta").textContent = `${d.days_left} trading day${d.days_left === 1 ? "" : "s"} to expiry · PCR ${d.pcr ?? "–"} · lot ${d.lot_size} · ${d.lots_per_tap} lot per tap`;
+  $("meta").textContent = `${d.days_left} trading day${d.days_left === 1 ? "" : "s"} to expiry · PCR ${d.pcr ?? "–"} · lot ${d.lot_size}`;
+  setMaxLots(d.max_lots || 1, d.lot_size);
   const keyset = d.expiry + ":" + d.rows.map(r => r.strike).join(",");
   if (keyset !== state.keyset) { buildRows(d); state.keyset = keyset; }
   fill(d);
@@ -510,7 +583,7 @@ function exitInput(p, which, val, step, title) {
   i.title = title; i.placeholder = "off"; i.value = val ?? ""; i.dataset.saved = i.value;
   const save = async () => {
     if (i.value === i.dataset.saved) return;
-    const row = i.closest("tr"), get = w => row.querySelector(`input[data-w=${w}]`).value;
+    const row = i.closest("tr, .pcard"), get = w => row.querySelector(`input[data-w=${w}]`).value;
     const q = new URLSearchParams({stop: get("stop") || 0, target: get("target") || 0, trail: get("trail") || 0});
     const r = await fetch(`/api/exits/${p.token}?${q}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
     const j = await r.json();
@@ -528,6 +601,37 @@ function setExitInput(i, val) {
   const v = val == null ? "" : String(Number(val));
   if (i.dataset.saved !== v) { i.value = v; i.dataset.saved = v; }
 }
+// Phones: one card per position instead of a wide table.
+function posCards(box, pos) {
+  const key = "cards:" + pos.map(p => p.token + "x" + p.qty).join(",");
+  if (box.dataset.key !== key) {
+    box.innerHTML = ""; box.dataset.key = key;
+    pos.forEach(p => {
+      const c = document.createElement("div"); c.className = "pcard"; c.dataset.token = p.token;
+      const top = document.createElement("div"); top.className = "pc-top"; const nm = document.createElement("span"); nm.appendChild(instr(p.label.replace(/, expiry.*/, ""), p.option_type)); top.appendChild(nm);
+      const pl = document.createElement("b"); pl.className = "pc-pnl"; top.appendChild(pl); c.appendChild(top);
+      const mid = document.createElement("div"); mid.className = "pc-mid";
+      mid.innerHTML = `<span>${p.lots} lot · avg <b>${fx(p.avg, 2)}</b></span><span>bid <b class="pc-bid"></b></span><span class="pc-pct"></span>`;
+      c.appendChild(mid);
+      const ex = document.createElement("div"); ex.className = "pc-ex";
+      const lab = (t, el) => { const l = document.createElement("label"); l.append(t, el); return l; };
+      ex.append(lab("Stop ₹", exitInput(p, "stop", p.stop, 0.05, "Sell if the bid falls to this. Empty = off")),
+                lab("Target ₹", exitInput(p, "target", p.target, 0.05, "Sell if the bid rises to this. Empty = off")),
+                lab("Trail %", exitInput(p, "trail", p.trail_pct, 0.5, "Trailing stop distance. Empty = off")));
+      const sell = document.createElement("button"); sell.className = "pc-sell"; sell.textContent = `Exit all ${p.lots} lot`;
+      sell.addEventListener("click", () => tap("SELL", p.token, p.option_type, null, p.lots));
+      ex.appendChild(sell); c.appendChild(ex); box.appendChild(c);
+    });
+  }
+  pos.forEach((p, i) => {
+    const c = box.children[i]; if (!c) return;
+    c.querySelector(".pc-pnl").replaceChildren(colored(rs(p.pnl), p.pnl));
+    c.querySelector(".pc-bid").textContent = fx(p.mark, 2);
+    c.querySelector(".pc-pct").replaceChildren(colored(pct(p.pnl_pct) + "%", p.pnl_pct));
+    setExitInput(c.querySelector("input[data-w=stop]"), p.stop); setExitInput(c.querySelector("input[data-w=target]"), p.target);
+    setExitInput(c.querySelector("input[data-w=trail]"), p.trail_pct);
+  });
+}
 function renderDock() {
   const s = lastState, box = $("dockb"); if (!s) return;
   const pos0 = [...s.positions.CE, ...s.positions.PE];
@@ -535,6 +639,7 @@ function renderDock() {
            : dockTab === "orders" && s.open_orders.length ? "ord:" + s.open_orders.map(o => o.id).join(",") : null;
   if (!(k0 && box.dataset.key === k0)) { box.innerHTML = ""; box.dataset.key = ""; }
   const pos = [...s.positions.CE, ...s.positions.PE];
+  if (dockTab === "pos" && PHONE() && pos.length) { posCards(box, pos); return; }
   if (dockTab === "pos") {
     if (!pos.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">No open positions</div>'; return; }
     const key = "pos:" + pos.map(p => p.token + "x" + p.qty).join(",");
@@ -552,7 +657,7 @@ function renderDock() {
     box.dataset.key = key;
     box.appendChild(table(["Instrument", "Lots", "Qty", "Avg", "LTP", "Exit at (bid)", "P&L %", "Stop-loss ₹", "Target ₹", "Trailing %", "P&L", ""], pos.map(p => {
       const ex = document.createElement("button"); ex.className = "exitb"; ex.textContent = "Exit";
-      ex.title = `Sell ${p.lots} lot at the bid`; ex.addEventListener("click", () => tap("SELL", p.token, p.option_type));
+      ex.title = `Sell all ${p.lots} lot at the bid`; ex.addEventListener("click", () => tap("SELL", p.token, p.option_type, null, p.lots));
       const trailCell = document.createElement("span");
       trailCell.append(exitInput(p, "trail", p.trail_pct, 0.5, "Trailing stop: once up " + (lastState.exit_rules.trail_start_pct) + "%, the stop follows the best price this far below it. Empty = off"));
       const tb = document.createElement("span"); tb.className = "trailing"; tb.textContent = "ON"; tb.title = "The stop has been raised by the trailing rule";
@@ -680,7 +785,7 @@ function setChartOpen(open) {
   localStorage.setItem("chartOpen", open ? "1" : "0"); if (open) drawChart();
 }
 $("c-tog").addEventListener("click", () => setChartOpen($("chartbox").classList.contains("closed")));
-setChartOpen(localStorage.getItem("chartOpen") !== "0");
+setChartOpen(localStorage.getItem("chartOpen") ? localStorage.getItem("chartOpen") !== "0" : !PHONE());
 function ema(vals, n) { const k = 2 / (n + 1); let e = null; return vals.map(v => (e = e == null ? v : v * k + e * (1 - k))); }
 async function loadChart() {
   let d; try { d = await (await fetch(`/api/nifty?interval=${chart.m}`)).json(); } catch (e) { return; }

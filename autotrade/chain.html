@@ -74,6 +74,7 @@
   .acts .grp .pop { display:none; position:absolute; left:50%; transform:translateX(-50%); gap:2px; padding:3px;
                     background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.22); border-radius:4px; z-index:5; white-space:nowrap; align-items:center; }
   .acts .grp.B .pop { bottom:100%; } .acts .grp.S .pop { top:100%; }
+  .acts .grp.B.flip .pop { bottom:auto; top:100%; }   /* no room under the sticky headings: open below */
   .acts .grp:hover .pop { display:flex; }
   .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; padding:0 6px; color:#fff; border-radius:3px; line-height:22px; }
   .acts .grp.B .pop .lbl { background:var(--buy); } .acts .grp.S .pop .lbl { background:var(--sell); }
@@ -239,6 +240,10 @@ function buildRows(d) {
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
           grp.appendChild(mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`));
           grp.appendChild(pop);
+          if (a === "B") grp.addEventListener("mouseenter", () => {
+            const head = document.querySelector("thead").getBoundingClientRect().bottom;
+            grp.classList.toggle("flip", grp.getBoundingClientRect().top - 30 < head);
+          });
           acts.appendChild(grp);
         }
         td.appendChild(acts);

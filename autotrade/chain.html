@@ -445,7 +445,7 @@ function renderDock() {
   if (!(k0 && box.dataset.key === k0)) { box.innerHTML = ""; box.dataset.key = ""; }
   const pos = [...s.positions.CE, ...s.positions.PE];
   if (dockTab === "pos") {
-    if (!pos.length) { box.innerHTML = '<div class="empty" style="padding:16px">No open positions</div>'; return; }
+    if (!pos.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">No open positions</div>'; return; }
     const key = "pos:" + pos.map(p => p.token + "x" + p.qty).join(",");
     if (box.dataset.key === key) {           // same positions: update numbers in place so Exit buttons stay put
       const trs = box.querySelectorAll("tbody tr");
@@ -462,14 +462,14 @@ function renderDock() {
               p.stop ? fx(p.stop, 2) : "not set", p.target ? fx(p.target, 2) : "not set", colored(rs(p.pnl), p.pnl), ex];
     })));
   } else if (dockTab === "trades") {
-    if (!s.trades.length) { box.innerHTML = '<div class="empty" style="padding:16px">No closed trades today</div>'; return; }
+    if (!s.trades.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">No closed trades today</div>'; return; }
     box.appendChild(table(["Instrument", "Lots", "Entry", "Exit", "Why", "Time", "P&L"],
       s.trades.map(t => [instr(t.label, t.option_type), t.lots, fx(t.entry, 2), fx(t.exit, 2), t.reason === "tap" ? "your tap" : t.reason, t.t, colored(rs(t.pnl), t.pnl)])));
   } else if (dockTab === "log") {
-    if (!s.events.length) { box.innerHTML = '<div class="empty" style="padding:16px">Nothing yet today</div>'; return; }
+    if (!s.events.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">Nothing yet today</div>'; return; }
     s.events.forEach(e => { const d = document.createElement("div"); d.className = "ev " + e.level; d.textContent = `${e.t}  ${e.msg}`; box.appendChild(d); });
   } else {
-    if (!s.open_orders.length) { box.innerHTML = '<div class="empty" style="padding:16px">No open orders</div>'; return; }
+    if (!s.open_orders.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">No open orders</div>'; return; }
     const okey = "ord:" + s.open_orders.map(o => o.id).join(",");
     if (box.dataset.key === okey) {        // same orders: refresh limits in place so Cancel stays put
       box.querySelectorAll("tbody tr").forEach((tr, i) => { tr.cells[4].textContent = fx(s.open_orders[i].limit, 2); });
@@ -601,7 +601,10 @@ function drawChart() {
     g.strokeStyle = isS ? "#2e9d5b" : "#d9443a"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, y(x.v)); g.lineTo(plotW, y(x.v)); g.stroke(); g.lineWidth = 1;
     g.font = "bold 11px system-ui"; const t = `${isS ? "SUPPORT" : "RESISTANCE"} ${x.v.toFixed(0)} · ${x.why}`;
     const tw = g.measureText(t).width + 10; g.fillStyle = isS ? "#2e9d5b" : "#d9443a";
-    g.fillRect(4, y(x.v) + (isS ? 4 : -20), tw, 16); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(t, 9, y(x.v) + (isS ? 12 : -12));
+    let below = isS;                                   // support label under its line, resistance over it...
+    if (!below && y(x.v) - 20 < 0) below = true;        // ...unless that would go off the top or bottom of the chart
+    if (below && y(x.v) + 20 > H - B) below = false;
+    g.fillRect(4, y(x.v) + (below ? 4 : -20), tw, 16); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(t, 9, y(x.v) + (below ? 12 : -12));
     g.font = "11px system-ui"; };
   const used = [], labels = [];   // labels are drawn last, on top of candles and EMAs
   lv.forEach(x => { if (x === near.S || x === near.R || x.v < lo || x.v > hi) return;
@@ -681,7 +684,8 @@ function lean() {
   document.title = (sigs.breakout ? (sigs.breakout.side === "CE" ? "▲ BREAKOUT · " : "▼ BREAKDOWN · ") : "") + "Option chain · NIFTY";
   box.innerHTML = "";
   const big = document.createElement("div"); big.className = "big " + cls + (blink ? " blink" : ""); big.textContent = txt; box.appendChild(big);
-  if (why) { const w = document.createElement("div"); w.className = "why " + cls; w.textContent = why; box.appendChild(w); }
+  if (why) { const w = document.createElement("div"); w.className = "why " + cls;
+    w.textContent = why + (d.sim ? " (practice data, not the real market)" : ""); box.appendChild(w); }
   const ul = document.createElement("ul");
   sig.forEach(([v, t]) => { const li = document.createElement("li"); const b = document.createElement("b");
     b.textContent = v > 0 ? "▲" : v < 0 ? "▼" : "•"; b.className = v > 0 ? "up" : v < 0 ? "down" : "muted";

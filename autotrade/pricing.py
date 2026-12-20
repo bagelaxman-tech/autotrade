@@ -15,11 +15,13 @@ def round_to_tick(price: float, tick: float, up: bool) -> float:
 
 
 def limit_price(side: str, bid: float | None, ask: float | None, ltp: float,
-                tick: float, offset_ticks: int, band_pct: float) -> float:
+                tick: float, offset_ticks: int, band_pct: float, min_band_ticks: int = 0) -> float:
     """Buy at the offer plus a few ticks; sell at the bid minus a few ticks.
 
     Refuses if there is no quote on the needed side, or if the price would be
-    more than band_pct away from the last traded price.
+    more than band_pct away from the last traded price. On very cheap options a
+    couple of ticks is already several percent, so the band is never narrower
+    than min_band_ticks ticks.
     """
     if ltp is None or ltp <= 0:
         raise PriceRejected("No last price for this contract")
@@ -35,7 +37,8 @@ def limit_price(side: str, bid: float | None, ask: float | None, ltp: float,
         raise ValueError("side must be BUY or SELL")
 
     gap = abs(price - ltp) / ltp * 100
-    if gap > band_pct:
+    allowed = max(band_pct / 100 * ltp, min_band_ticks * tick)
+    if abs(price - ltp) > allowed + 1e-9:
         raise PriceRejected(
             f"Limit ₹{price:.2f} is {gap:.1f}% from last price ₹{ltp:.2f} "
             f"(guard is {band_pct:g}%). The market may be too thin.")

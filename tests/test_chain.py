@@ -39,6 +39,7 @@ def test_chain_layout_and_data(tmp_path):
 
 def test_tap_any_strike_with_same_checks(tmp_path):
     app, c = client(tmp_path)
+    app.state.st.engine.broker.slippage = None   # fills at the quote, so the order can't be left resting
     h = {"X-Autotrade-Token": app.state.st.token}
     d = c.get("/api/chain?strikes=10").json()
     otm_pe = d["rows"][2]["PE"]["token"]

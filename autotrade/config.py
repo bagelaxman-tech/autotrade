@@ -33,6 +33,7 @@ class Settings:
     tick_size: float = 0.05
     limit_offset_ticks: int = 1          # buy at offer + 1 tick, sell at bid - 1 tick
     price_band_pct: float = 3.0          # refuse a limit > 3% away from last price
+    price_band_min_ticks: int = 3        # ...but always allow 3 ticks (₹0.15), for cheap options
     stale_price_seconds: float = 2.0     # refuse taps on prices older than this
 
     # --- Capital and loss limits (rupees) -----------------------------------
@@ -50,6 +51,7 @@ class Settings:
     max_open_positions: int = 2
     max_orders_per_second: int = 2
     double_tap_ms: int = 700
+    entry_order_timeout_s: float = 5.0   # cancel a buy that hasn't filled after this long
 
     # --- Exits (None means "not set", no automatic exit) --------------------
     # Option premium points: stop_loss_points = 15 sells if the premium falls

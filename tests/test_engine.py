@@ -322,3 +322,38 @@ def test_state_has_positions_trades_and_summary(tmp_path):
     st = eng.state()
     assert st["summary"] == {"closed": 1, "wins": 1, "losses": 0, "best": 585.0, "worst": 585.0}
     assert st["trades"][0]["reason"] == "tap" and st["trades"][0]["pnl"] == 585.0
+
+
+def test_price_band_allows_a_few_ticks_on_cheap_options():
+    # ₹3 option: ask + 1 tick is 3.3% above last, but only 2 ticks away
+    assert limit_price("BUY", 3.0, 3.05, 3.0, 0.05, 1, 3, 3) == 3.10
+    with pytest.raises(PriceRejected):
+        limit_price("BUY", 3.0, 3.05, 3.0, 0.05, 1, 3, 0)
+    with pytest.raises(PriceRejected):
+        limit_price("BUY", 3.0, 3.20, 3.0, 0.05, 1, 3, 3)   # 5 ticks away: still refused
+
+
+def test_refused_tap_does_not_start_double_tap_timer(tmp_path):
+    eng, q, chain = make(tmp_path)
+    ce = chain.atm(TUE, 24010, "CE")
+    q.update(ce.token, 100.0, 95.0, 110.0)      # thin market: limit 10% away, refused
+    assert "guard" in eng.tap("BUY", "CE")["error"]
+    quote(q, ce, 100.0)                         # market fills in right away
+    assert eng.tap("BUY", "CE")["ok"]
+
+
+def test_unfilled_buy_is_cancelled(tmp_path):
+    eng, q, chain = make(tmp_path)
+    clock = {"m": 1000.0}
+    eng.mono = lambda: clock["m"]
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 120.0)
+    eng.broker.slippage = lambda o: 5          # offer jumps 5 ticks before the order lands
+    r = eng.tap("BUY", "CE")
+    assert r["ok"] and r["status"] == "OPEN"
+    eng.monitor()
+    assert eng.broker.open_orders               # still working
+    clock["m"] += 5.1
+    eng.monitor()
+    assert not eng.broker.open_orders and not eng.positions
+    assert any("didn't fill" in e["msg"] for e in eng.events)

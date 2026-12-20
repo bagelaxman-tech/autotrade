@@ -36,6 +36,10 @@ class RiskManager:
         if len(self._recent) >= self.s.max_orders_per_second:
             raise Refused(f"More than {self.s.max_orders_per_second} orders in a second")
 
+    def record(self, action: str, option_type: str, mono: float | None = None) -> None:
+        """Count an order that passed every check. A refused tap doesn't start the double-tap timer."""
+        self._record((action, option_type), time.monotonic() if mono is None else mono)
+
     def _record(self, key: tuple, mono: float) -> None:
         self._last_tap[key] = mono
         self._recent.append(mono)
@@ -75,9 +79,7 @@ class RiskManager:
             self.entries_blocked_reason = (
                 f"Daily loss limit of ₹{self.s.daily_loss_limit:,.0f} reached. New entries blocked.")
             raise Refused(self.entries_blocked_reason)
-        key = ("BUY", contract.option_type)
-        self._rate_and_double_tap(key, mono)
-        self._record(key, mono)
+        self._rate_and_double_tap(("BUY", contract.option_type), mono)
 
     def check_exit(self, *, option_type: str, quote: Quote | None,
                    wall: float | None = None, mono: float | None = None) -> None:
@@ -85,9 +87,7 @@ class RiskManager:
         wall = time.time() if wall is None else wall
         mono = time.monotonic() if mono is None else mono
         self._fresh(quote, wall)
-        key = ("SELL", option_type)
-        self._rate_and_double_tap(key, mono)
-        self._record(key, mono)
+        self._rate_and_double_tap(("SELL", option_type), mono)
 
     # ---- day loss ---------------------------------------------------------
     def evaluate(self, day_loss: float) -> list[tuple[str, str]]:

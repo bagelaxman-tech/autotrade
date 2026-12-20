@@ -48,6 +48,7 @@ class Engine:
         self.events: list[dict] = []
         self.lock = threading.RLock()
         self._last_reprice: dict[str, float] = {}
+        self._placed: dict[str, float] = {}
         self.log_path = Path(settings.log_dir) / f"{self.clock():%Y-%m-%d}.jsonl"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -178,7 +179,8 @@ class Engine:
                                   day_loss=self.day_loss(), now=self.clock(),
                                   wall=self.wall(), mono=self.mono())
             price = limit_price("BUY", q.bid, q.ask, q.ltp, c.tick_size,
-                                self.s.limit_offset_ticks, self.s.price_band_pct)
+                                self.s.limit_offset_ticks, self.s.price_band_pct, self.s.price_band_min_ticks)
+            self.risk.record("BUY", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch, ValueError) as e:
             return self._refuse(str(e), option_type=opt)
         return self._send(c, "BUY", qty, price, "tap", ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
@@ -202,7 +204,8 @@ class Engine:
             verify_type(p.contract, opt)
             self.risk.check_exit(option_type=opt, quote=q, wall=self.wall(), mono=self.mono())
             price = limit_price("SELL", q.bid, q.ask, q.ltp, p.contract.tick_size,
-                                self.s.limit_offset_ticks, self.s.price_band_pct)
+                                self.s.limit_offset_ticks, self.s.price_band_pct, self.s.price_band_min_ticks)
+            self.risk.record("SELL", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch) as e:
             return self._refuse(str(e), option_type=opt)
         return self._send(p.contract, "SELL", qty, price, reason, ltp=q.ltp, bid=q.bid, ask=q.ask)
@@ -231,7 +234,7 @@ class Engine:
         if o.status == "COMPLETE":
             self._on_fill(o)
         else:
-            self._last_reprice[o.order_id] = self.mono()
+            self._last_reprice[o.order_id] = self._placed[o.order_id] = self.mono()
         return {"ok": True, "order": o, "order_id": o.order_id, "status": o.status}
 
     def _on_fill(self, o: Order) -> None:
@@ -303,8 +306,14 @@ class Engine:
                     why = "kill switch" if "Kill switch" in msg else "auto-sell"
                     for p in list(self.positions.values()):
                         self._forced_exit(p, why)
-            # re-price working exits every second until filled
+            # re-price working exits every second until filled; cancel buys that didn't fill
             now = self.mono()
+            for oid, o in list(self.broker.open_orders.items()):
+                if o.side == "BUY" and now - self._placed.get(oid, now) >= self.s.entry_order_timeout_s:
+                    self.broker.cancel(oid)
+                    self._log("cancel", order_id=oid, reason="entry not filled in time")
+                    self._event("warn", f"Buy {o.contract.label} at ₹{o.limit:.2f} didn't fill in "
+                                        f"{self.s.entry_order_timeout_s:g}s, so it was cancelled")
             for oid, o in list(self.broker.open_orders.items()):
                 if o.side == "SELL" and now - self._last_reprice.get(oid, 0) >= 1.0:
                     q = self.quotes.get(o.contract.token)

@@ -54,12 +54,24 @@ class Settings:
     entry_order_timeout_s: float = 5.0   # cancel a buy that hasn't filled after this long
 
     # --- Exits (None means "not set", no automatic exit) --------------------
-    # Option premium points: stop_loss_points = 15 sells if the premium falls
-    # 15 points below your entry. Use either points or percent, not both.
-    stop_loss_points: float | None = 15.0   # ₹975 per lot
-    target_points: float | None = 30.0      # ₹1,950 per lot (2 : 1)
-    stop_loss_pct: float | None = None
-    target_pct: float | None = None
+    # Percent of your entry price: stop_loss_pct = 5 sells if the premium falls 5% below
+    # what you paid. Points (stop_loss_points / target_points) win if you set them.
+    stop_loss_points: float | None = None
+    target_points: float | None = None
+    stop_loss_pct: float | None = 5.0       # sell at a 5% loss
+    target_pct: float | None = 15.0         # sell at a 15% gain
+    # Trailing stop-loss: once a position is up trail_start_pct, the stop follows the
+    # best price seen, trail_pct below it, and never moves down. None turns it off.
+    trail_start_pct: float = 5.0
+    trail_pct: float | None = 5.0
+
+    # --- Charges (Zerodha, NSE index options), used for the estimate on screen ----
+    brokerage_per_order: float = 20.0      # flat per executed order
+    stt_sell_pct: float = 0.15             # on the sell-side premium
+    exchange_txn_pct: float = 0.03553      # NSE, on premium
+    sebi_per_crore: float = 10.0
+    stamp_buy_pct: float = 0.003           # on the buy-side premium
+    gst_pct: float = 18.0                  # on brokerage + exchange + SEBI
 
     # --- Calendar -----------------------------------------------------------
     market_open: time = time(9, 15)
@@ -117,10 +129,10 @@ def validate(s: Settings) -> None:
         raise ValueError('daily_loss_action must be "kill" or "block"')
     if s.profit_lock_mode not in ("day", "trade"):
         raise ValueError('profit_lock_mode must be "day" or "trade"')
-    if s.stop_loss_points is not None and s.stop_loss_pct is not None:
-        raise ValueError("Set stop_loss_points or stop_loss_pct, not both")
-    if s.target_points is not None and s.target_pct is not None:
-        raise ValueError("Set target_points or target_pct, not both")
+    for name in ("stop_loss_pct", "target_pct", "trail_pct"):
+        v = getattr(s, name)
+        if v is not None and not (0 < v < 100):
+            raise ValueError(f"{name} must be between 0 and 100 (or left out)")
     if s.host not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("The app only listens on this computer (host must be 127.0.0.1)")
 

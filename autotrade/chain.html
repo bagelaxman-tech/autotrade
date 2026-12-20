@@ -27,10 +27,10 @@
   thead tr.heads th { top:calc(var(--top) + 26px); }
   .bar { flex-direction:column; align-items:stretch; gap:8px; }
   .bar .row { display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
-  .sum { display:flex; gap:22px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  .sum { display:flex; gap:16px; align-items:center; flex-wrap:wrap; font-size:13px; }
   .sum .k { color:var(--muted); font-size:11px; display:block; }
   .sum b { font-size:15px; font-variant-numeric:tabular-nums; }
-  .meter { width:140px; height:6px; background:#eceff2; border-radius:3px; position:relative; display:inline-block; vertical-align:middle; }
+  .meter { width:110px; height:6px; background:#eceff2; border-radius:3px; position:relative; display:inline-block; vertical-align:middle; }
   .meter i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; }
   .closeall { margin-left:auto; display:flex; gap:6px; }
   .cab { font:600 12px system-ui, sans-serif; background:#fff; border:1px solid; border-radius:3px; padding:6px 10px; cursor:pointer; }
@@ -120,6 +120,11 @@
   .colpick { position:relative; } .colpick summary { cursor:pointer; list-style:none; padding:4px 8px; border:1px solid #d5d8dd; border-radius:3px; }
   .colpick > div { position:absolute; right:0; top:calc(100% + 4px); background:#fff; border:1px solid #d5d8dd; border-radius:4px; padding:8px 12px; display:flex; flex-direction:column; gap:6px; z-index:8; box-shadow:0 4px 14px rgba(0,0,0,.12); white-space:nowrap; }
   .cols { align-items:center; }
+  .exitin { width:76px; font:inherit; text-align:right; padding:2px 4px; border:1px solid #d5d8dd; border-radius:3px; }
+  .exitin:focus { outline:2px solid var(--ce); border-color:var(--ce); }
+  .trailing { margin-left:4px; font-size:10px; font-weight:700; color:#fff; background:var(--up); padding:1px 4px; border-radius:3px; }
+  .rules { margin-left:12px; font-size:11px; }
+  .snd { font-size:12px; color:#555; }
   #bnr { display:none; gap:8px; flex-wrap:wrap; } #bnr span { background:#fff4cc; color:#6b4f00; padding:3px 8px; border-radius:3px; font-size:12px; }
   #bnr span.danger { background:var(--down); color:#fff; } #bnr span.warn { background:#ffe1d6; color:#8a2b00; }
   #dock .ev { padding:3px 16px; border-bottom:1px dashed var(--line); font-size:12px; }
@@ -148,12 +153,14 @@
   </div>
  </div>
  <div class="row sum" id="sum">
-  <span><span class="k">Day P&amp;L</span><b id="s-total">–</b></span>
-  <span><span class="k">Booked</span><b id="s-real">–</b></span>
+  <span title="Booked after charges + open"><span class="k">Day P&amp;L (net)</span><b id="s-total">–</b></span>
+  <span title="Closed trades, after estimated charges"><span class="k">Booked (net)</span><b id="s-real">–</b></span>
   <span><span class="k">Open</span><b id="s-unreal">–</b></span>
   <span><span class="k">Loss vs ₹<span id="s-lim"></span> kill switch</span><span class="meter"><i id="s-lossbar" style="background:var(--down)"></i></span> <span id="s-loss"></span></span>
-  <span><span class="k">Profit vs ₹<span id="s-plock"></span> lock</span><span class="meter"><i id="s-profbar" style="background:var(--up)"></i></span> <span id="s-prof"></span></span>
+  <span><span class="k">Booked profit vs ₹<span id="s-plock"></span> lock</span><span class="meter"><i id="s-profbar" style="background:var(--up)"></i></span> <span id="s-prof"></span></span>
   <span><span class="k">Trades (won / lost)</span><b id="s-trades">–</b></span>
+  <span title="Executed orders are charged: ₹20 brokerage each, plus STT, exchange, SEBI, stamp and GST (Zerodha rates)"><span class="k">Orders · charges</span><b><span id="s-orders">0</span> · <span id="s-charges">₹0.00</span></b></span>
+
   <span id="s-alert"></span>
   <span class="closeall">
     <button class="cab ce" data-w="ce" title="Sell every open CALL position">Close all CALLs</button>
@@ -189,6 +196,8 @@
     <span class="dtitle">MY TRADES</span>
     <span class="tabs"><button data-t="pos" class="on">Positions (<span id="n-pos">0</span>)</button><button data-t="trades">Closed today (<span id="n-tr">0</span>)</button><button data-t="orders">Open orders (<span id="n-ord">0</span>)</button><button data-t="log">Activity</button></span>
     <span class="muted" id="dock-tot"></span>
+    <span class="muted rules" id="rules"></span>
+    <label class="snd" title="Beep on fills, stop-loss, target and warnings" onclick="event.stopPropagation()"><input type="checkbox" id="snd"> Sound</label>
     <span class="muted" style="margin-left:auto" id="dock-tog">Hide ▾</span>
   </div>
   <div class="db" id="dockb"></div>
@@ -437,6 +446,30 @@ function instr(label, opt) {
   t.className = "tag " + opt; t.textContent = opt === "CE" ? "CALL" : "PUT"; f.appendChild(t); f.appendChild(document.createTextNode(label)); return f;
 }
 function colored(text, v) { const s = document.createElement("span"); s.textContent = text; sign(s, v); return s; }
+// Editable exits: Enter or leaving the box saves; a box you are typing in is never overwritten.
+function exitInput(p, which, val, step, title) {
+  const i = document.createElement("input"); i.type = "number"; i.step = step; i.min = 0; i.className = "exitin";
+  i.title = title; i.placeholder = "off"; i.value = val ?? ""; i.dataset.saved = i.value;
+  const save = async () => {
+    if (i.value === i.dataset.saved) return;
+    const row = i.closest("tr"), get = w => row.querySelector(`input[data-w=${w}]`).value;
+    const q = new URLSearchParams({stop: get("stop") || 0, target: get("target") || 0, trail: get("trail") || 0});
+    const r = await fetch(`/api/exits/${p.token}?${q}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+    const j = await r.json();
+    if (j.ok) { flash(`Exits saved for ${p.label}`, false); row.querySelectorAll("input.exitin").forEach(x => x.dataset.saved = x.value); }
+    else { flash(j.error || j.detail || "Not saved", true); i.value = i.dataset.saved; }
+    refreshState();
+  };
+  i.dataset.w = which;
+  i.addEventListener("keydown", e => { if (e.key === "Enter") i.blur(); if (e.key === "Escape") { i.value = i.dataset.saved; i.blur(); } });
+  i.addEventListener("blur", save);
+  return i;
+}
+function setExitInput(i, val) {
+  if (!i || document.activeElement === i) return;
+  const v = val == null ? "" : String(Number(val));
+  if (i.dataset.saved !== v) { i.value = v; i.dataset.saved = v; }
+}
 function renderDock() {
   const s = lastState, box = $("dockb"); if (!s) return;
   const pos0 = [...s.positions.CE, ...s.positions.PE];
@@ -450,21 +483,34 @@ function renderDock() {
     if (box.dataset.key === key) {           // same positions: update numbers in place so Exit buttons stay put
       const trs = box.querySelectorAll("tbody tr");
       pos.forEach((p, i) => { const c = trs[i].cells;
-        c[4].textContent = fx(p.mark, 2); c[5].replaceChildren(colored(pct(p.chg_pct), p.chg_pct));
-        c[8].replaceChildren(colored(rs(p.pnl), p.pnl)); });
+        c[4].textContent = fx(p.ltp, 2); c[5].textContent = fx(p.mark, 2);
+        c[6].replaceChildren(colored(pct(p.pnl_pct) + "%", p.pnl_pct));
+        setExitInput(c[7].querySelector("input"), p.stop); setExitInput(c[8].querySelector("input"), p.target);
+        setExitInput(c[9].querySelector("input"), p.trail_pct);
+        c[9].querySelector(".trailing").style.display = p.trailing ? "inline-block" : "none";
+        c[10].replaceChildren(colored(rs(p.pnl), p.pnl)); });
       return;
     }
     box.dataset.key = key;
-    box.appendChild(table(["Instrument", "Lots", "Qty", "Avg", "LTP", "Chg %", "Stop-loss", "Target", "P&L", ""], pos.map(p => {
+    box.appendChild(table(["Instrument", "Lots", "Qty", "Avg", "LTP", "Exit at (bid)", "P&L %", "Stop-loss ₹", "Target ₹", "Trailing %", "P&L", ""], pos.map(p => {
       const ex = document.createElement("button"); ex.className = "exitb"; ex.textContent = "Exit";
       ex.title = `Sell ${p.lots} lot at the bid`; ex.addEventListener("click", () => tap("SELL", p.token, p.option_type));
-      return [instr(p.label, p.option_type), p.lots, p.qty, fx(p.avg, 2), fx(p.mark, 2), colored(pct(p.chg_pct), p.chg_pct),
-              p.stop ? fx(p.stop, 2) : "not set", p.target ? fx(p.target, 2) : "not set", colored(rs(p.pnl), p.pnl), ex];
+      const trailCell = document.createElement("span");
+      trailCell.append(exitInput(p, "trail", p.trail_pct, 0.5, "Trailing stop: once up " + (lastState.exit_rules.trail_start_pct) + "%, the stop follows the best price this far below it. Empty = off"));
+      const tb = document.createElement("span"); tb.className = "trailing"; tb.textContent = "ON"; tb.title = "The stop has been raised by the trailing rule";
+      tb.style.display = p.trailing ? "inline-block" : "none"; trailCell.append(tb);
+      return [instr(p.label, p.option_type), p.lots, p.qty, fx(p.avg, 2), fx(p.ltp, 2), fx(p.mark, 2),
+              colored(pct(p.pnl_pct) + "%", p.pnl_pct),
+              exitInput(p, "stop", p.stop, 0.05, "Sell automatically if the bid falls to this price. Empty = off"),
+              exitInput(p, "target", p.target, 0.05, "Sell automatically if the bid rises to this price. Empty = off"),
+              trailCell, colored(rs(p.pnl), p.pnl), ex];
     })));
   } else if (dockTab === "trades") {
     if (!s.trades.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">No closed trades today</div>'; return; }
-    box.appendChild(table(["Instrument", "Lots", "Entry", "Exit", "Why", "Time", "P&L"],
-      s.trades.map(t => [instr(t.label, t.option_type), t.lots, fx(t.entry, 2), fx(t.exit, 2), t.reason === "tap" ? "your tap" : t.reason, t.t, colored(rs(t.pnl), t.pnl)])));
+    box.appendChild(table(["Instrument", "Lots", "Entry", "Exit", "P&L %", "Why", "Time", "P&L", "Charges", "Net"],
+      s.trades.map(t => [instr(t.label, t.option_type), t.lots, fx(t.entry, 2), fx(t.exit, 2),
+        t.pnl_pct == null ? "–" : colored(pct(t.pnl_pct) + "%", t.pnl_pct), t.reason === "tap" ? "your tap" : t.reason, t.t,
+        colored(rs(t.pnl), t.pnl), t.charges == null ? "–" : rs(t.charges), t.net == null ? "–" : colored(rs(t.net), t.net)])));
   } else if (dockTab === "log") {
     if (!s.events.length) { box.innerHTML = '<div class="empty" style="padding:6px 16px">Nothing yet today</div>'; return; }
     s.events.forEach(e => { const d = document.createElement("div"); d.className = "ev " + e.level; d.textContent = `${e.t}  ${e.msg}`; box.appendChild(d); });
@@ -488,21 +534,44 @@ function renderDock() {
       })));
   }
 }
+// Short beeps: higher for fills and targets, lower for stop-losses and warnings.
+let lastEventKey = null;
+$("snd").checked = localStorage.getItem("sound") === "1";
+$("snd").addEventListener("change", () => localStorage.setItem("sound", $("snd").checked ? "1" : "0"));
+function beep(freq, ms) {
+  try { const a = beep.ctx || (beep.ctx = new AudioContext()), o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = freq; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + ms / 1000); } catch (e) {}
+}
+function sounds(s) {
+  const top = s.events[0], key = top ? top.t + top.msg : "";
+  if (lastEventKey !== null && key !== lastEventKey && $("snd").checked) {
+    const fresh = []; for (const e of s.events) { if (e.t + e.msg === lastEventKey) break; fresh.push(e); }
+    if (fresh.some(e => e.level === "danger" || e.level === "warn")) beep(330, 350);
+    else if (fresh.some(e => e.level === "fill" || /Target hit/.test(e.msg))) beep(880, 150);
+  }
+  lastEventKey = key;
+}
 async function refreshState() {
   let s; try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
   if (!s.logged_in) return;
   lastState = s;
-  const total = s.realized + s.unrealized, L = s.limits;
+  const total = s.net_realized + s.unrealized, L = s.limits;
   $("s-total").textContent = rs(total); sign($("s-total"), total);
-  $("s-real").textContent = rs(s.realized); sign($("s-real"), s.realized);
+  $("s-real").textContent = rs(s.net_realized); sign($("s-real"), s.net_realized);
+  $("s-orders").textContent = s.orders_executed; $("s-charges").textContent = rs(s.charges);
+  const R = s.exit_rules;
+  $("rules").textContent = "Auto exits: " + (R.stop_loss_points ? `stop ${R.stop_loss_points} pts` : R.stop_loss_pct ? `stop ${R.stop_loss_pct}% loss` : "no stop") +
+    " · " + (R.target_points ? `target ${R.target_points} pts` : R.target_pct ? `target ${R.target_pct}% gain` : "no target") +
+    " · " + (R.trail_pct ? `trailing ${R.trail_pct}% after +${R.trail_start_pct}%` : "no trailing") + " (edit per trade below)";
+  sounds(s);
   $("s-unreal").textContent = rs(s.unrealized); sign($("s-unreal"), s.unrealized);
   const lim = L.daily_loss_action === "kill" ? L.daily_loss_limit : L.auto_squareoff_loss;
   $("s-lim").textContent = lim.toLocaleString("en-IN");
   $("s-lossbar").style.width = Math.min(100, s.day_loss / lim * 100) + "%"; $("s-loss").textContent = rs(s.day_loss);
   if (s.profit_lock) {
     $("s-plock").textContent = s.profit_lock.toLocaleString("en-IN");
-    $("s-profbar").style.width = Math.max(0, Math.min(100, s.realized / s.profit_lock * 100)) + "%";
-    $("s-prof").textContent = rs(Math.max(0, s.realized));
+    $("s-profbar").style.width = Math.max(0, Math.min(100, s.net_realized / s.profit_lock * 100)) + "%";
+    $("s-prof").textContent = rs(Math.max(0, s.net_realized));
   }
   const sm = s.summary; $("s-trades").textContent = `${sm.closed} (${sm.wins} / ${sm.losses})`;
   const al = $("s-alert"); al.textContent = ""; al.className = "";

@@ -105,9 +105,14 @@ The day's loss counts booked losses plus open positions marked at the bid.
 - Profit lock: once ₹20,000 profit is booked for the day and every position
   is closed, new entries are blocked for the rest of the day. Open positions
   are never closed early because of it.
-- Each entry gets a 15-point stop-loss (₹975 per lot) and a 30-point target
-  (₹1,950 per lot). Change or turn off with `stop_loss_points` and
-  `target_points` (or the `_pct` versions).
+- Each entry gets a stop-loss at a 5% loss, a target at a 15% gain, and a trailing
+  stop that starts once the trade is up 5% and follows the best price 5% below it.
+  Change them per trade in the positions panel, or for all trades with
+  `stop_loss_pct`, `target_pct`, `trail_start_pct` and `trail_pct` (or the old
+  `stop_loss_points` / `target_points`).
+- The screen counts executed (chargeable) orders and estimates Zerodha's charges
+  (₹20 per order, 0.15% STT on sells, exchange, SEBI, stamp duty, GST). Day P&L,
+  the ₹10,000 loss limit and the ₹20,000 profit lock all count P&L after charges.
 
 Every tap, order, fill and refusal is written to `logs/YYYY-MM-DD.jsonl`,
 including the exact `kite.place_order` parameters.

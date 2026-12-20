@@ -167,7 +167,7 @@ async function refresh() {
   $("spot").textContent = s.spot == null ? "–" : s.spot.toFixed(2) + (s.price_age > 2 ? ` (${s.price_age}s old)` : "");
   $("expiry").textContent = s.expiry ? `Expiry ${s.expiry}, ${s.days_left} trading day${s.days_left === 1 ? "" : "s"} left` : "Expiry –";
   $("lots").textContent = `${s.lots_per_tap} × ${s.lot_size}`;
-  const total = s.realized + s.unrealized;
+  const total = s.net_realized + s.unrealized;   // after estimated charges, same as the chain page
   $("pnl").textContent = rs(total); $("pnl").className = total >= 0 ? "pos" : "neg";
   for (const o of ["CE", "PE"]) {
     const a = s.atm[o], l = o.toLowerCase();

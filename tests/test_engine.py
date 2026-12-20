@@ -174,7 +174,7 @@ def test_stop_loss_and_target(tmp_path):
 
 
 def test_stop_loss_can_be_turned_off(tmp_path):
-    eng, q, chain = make(tmp_path, stop_loss_points=None, target_points=None)
+    eng, q, chain = make(tmp_path, stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None)
     ce = chain.atm(TUE, 24010, "CE")
     quote(q, ce, 120.0)
     eng.tap("BUY", "CE")
@@ -195,7 +195,7 @@ def test_daily_loss_limit_blocks_new_entries(tmp_path):
     # small limits so one 65-unit position can trip them
     eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000, daily_loss_action="block",
                          warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5,
-                         stop_loss_points=None, target_points=None)
+                         stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None)
     _lose(eng, q, chain, 20)    # (500.5 - 479.5) * 65 = 1365 loss
     assert eng.risk.entries_blocked_reason
     pe = chain.atm(TUE, 24010, "PE")
@@ -208,7 +208,7 @@ def test_daily_loss_limit_blocks_new_entries(tmp_path):
 def test_warnings_and_auto_squareoff(tmp_path):
     eng, q, chain = make(tmp_path, capital=10_000, daily_loss_limit=1_000, daily_loss_action="block",
                          warn_levels=[2_000, 3_000], auto_squareoff_loss=8_000, max_open_positions=5,
-                         stop_loss_points=None, target_points=None)
+                         stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None)
     c = _lose(eng, q, chain, 35)   # ~2340 loss -> first warning
     warns = [e for e in eng.events if e["level"] == "warn" and "Warning" in e["msg"]]
     assert len(warns) == 1
@@ -228,7 +228,7 @@ def test_default_limits():
     assert (s.capital, s.daily_loss_limit, s.auto_squareoff_loss) == (400_000, 10_000, 320_000)
     assert s.daily_loss_action == "kill"
     assert s.warn_levels == [5_000, 7_500]
-    assert (s.stop_loss_points, s.target_points) == (15, 30)
+    assert (s.stop_loss_pct, s.target_pct, s.trail_pct, s.trail_start_pct) == (5, 15, 5, 5)
     assert (s.profit_lock, s.profit_lock_mode) == (20_000, "day")
     assert s.price_band_pct == 3.0 and s.expected_lot_size == 65
     assert s.max_open_positions is None
@@ -251,7 +251,7 @@ def test_kill_switch(tmp_path):
 
 def test_daily_limit_fires_kill_switch_by_default(tmp_path):
     # default ₹10,000 limit with "kill": warnings at 5k / 7.5k, then sell everything and stop
-    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None)
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None)
     ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
     quote(q, ce, 300.0); quote(q, pe, 300.0)
     assert eng.tap("BUY", "CE")["ok"] and eng.tap("BUY", "PE")["ok"]
@@ -268,7 +268,7 @@ def test_daily_limit_fires_kill_switch_by_default(tmp_path):
 
 
 def test_profit_lock_day(tmp_path):
-    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None,
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None,
                          profit_lock=1_000)
     ce = chain.atm(TUE, 24010, "CE")
     quote(q, ce, 120.0)
@@ -285,7 +285,7 @@ def test_profit_lock_day(tmp_path):
 
 
 def test_profit_lock_waits_until_flat(tmp_path):
-    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None,
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None,
                          profit_lock=1_000)
     ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
     quote(q, ce, 120.0); quote(q, pe, 100.0)
@@ -300,7 +300,7 @@ def test_profit_lock_waits_until_flat(tmp_path):
 
 
 def test_profit_lock_trade_mode(tmp_path):
-    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None,
+    eng, q, chain = make(tmp_path, max_open_positions=5, stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None,
                          profit_lock=1_000, profit_lock_mode="trade")
     ce = chain.atm(TUE, 24010, "CE")
     quote(q, ce, 120.0); eng.tap("BUY", "CE")
@@ -452,7 +452,7 @@ def test_waiting_sell_does_not_block_exits(tmp_path):
 
 
 def test_restart_keeps_todays_loss_and_kill_switch(tmp_path):
-    eng, q, chain = make(tmp_path, stop_loss_points=None, target_points=None)
+    eng, q, chain = make(tmp_path, stop_loss_points=None, target_points=None, stop_loss_pct=None, target_pct=None, trail_pct=None)
     ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
     quote(q, ce, 300.0); quote(q, pe, 300.0)
     assert eng.tap("BUY", "CE")["ok"] and eng.tap("BUY", "PE")["ok"]
@@ -468,3 +468,38 @@ def test_restart_keeps_todays_loss_and_kill_switch(tmp_path):
     # the next day starts fresh
     eng3, _, _ = make(tmp_path, at=datetime(2026, 12, 22, 10, 0, tzinfo=IST))
     assert eng3.realized == 0 and not eng3.risk.halted
+
+
+def test_percent_stop_target_and_trailing(tmp_path):
+    eng, q, chain = make(tmp_path)          # defaults: stop 5%, target 15%, trailing 5% after +5%
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 100.0)
+    assert eng.tap("BUY", "CE")["ok"]
+    p = eng.positions[ce.token]
+    assert p.stop == pytest.approx(p.avg_price * 0.95, abs=0.05) and p.target == pytest.approx(p.avg_price * 1.15, abs=0.05)
+    quote(q, ce, 110.0); eng.monitor()       # up ~9.5%: trailing starts, stop moves above entry
+    assert p.trailing and p.stop > p.avg_price
+    raised = p.stop
+    quote(q, ce, 107.0); eng.monitor()       # dips but above the stop: still held, stop never lowered
+    assert ce.token in eng.positions and p.stop == raised
+    quote(q, ce, 103.0); eng.monitor()       # falls through the trailing stop
+    assert ce.token not in eng.positions
+    t = eng.trades[-1]
+    assert t["reason"] == "trailing stop" and t["pnl"] > 0 and t["charges"] > 40 and t["net"] < t["pnl"]
+
+
+def test_charges_and_edit_exits(tmp_path):
+    eng, q, chain = make(tmp_path)
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 200.0)
+    assert eng.tap("BUY", "CE")["ok"]
+    assert eng.orders_executed == 1 and 20 < eng.charges < 30          # ₹20 + GST + fees, no STT on a buy
+    assert not eng.set_exits(ce.token, 250.0, None, None)["ok"]          # stop above the bid is refused
+    r = eng.set_exits(ce.token, 180.0, 260.0, 0)
+    assert r["ok"] and r["stop"] == 180.0 and r["target"] == 260.0 and r["trail_pct"] is None
+    eng.risk._last_tap.clear(); eng.risk._recent.clear()
+    assert eng.tap("SELL", "CE")["ok"]
+    assert eng.orders_executed == 2
+    sell_fee = eng.order_charges("SELL", 65, eng.trades[-1]["exit"])
+    assert sell_fee > eng.order_charges("BUY", 65, eng.trades[-1]["exit"])   # STT is on the sell side
+    assert eng.state()["net_realized"] == round(eng.realized - eng.charges, 2)

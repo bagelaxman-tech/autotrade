@@ -164,6 +164,7 @@ def summarize(sc, eng, open_spot, close_spot, hi, lo, premium_path) -> dict:
         "name": sc.name, "story": sc.story, "day": sc.day.isoformat(),
         "nifty": {"open": round(open_spot), "close": round(close_spot), "high": round(hi), "low": round(lo)},
         "trades": trades, "exit_reasons": dict(reasons), "realized": round(eng.realized, 2),
+        "charges": round(eng.charges, 2), "net": round(eng.net_realized(), 2), "orders": eng.orders_executed,
         "open_positions": len(eng.positions), "kill_switch": eng.risk.halted,
         "profit_locked": bool(eng.profit_locked),
         "refusals": dict(eng_refusals(eng)), "bot_refusals": dict(sc.bot.refusals),
@@ -201,14 +202,16 @@ def named_scenarios() -> list[Scenario]:
             "A strong one-way day (about +600 points) with smooth moves. The bot keeps buying calls in the "
             "direction of the trend.",
             MON, MarketParams(regimes=[Regime(375, 105, 0.8)], spike_per_hour=0.02, jump_per_hour=0),
-            Bot(threshold_pts=15, cooldown_min=1, decide_every_s=10), seed=31),
+            Bot(threshold_pts=15, cooldown_min=1, decide_every_s=10), seed=31,
+            settings={"stop_loss_points": 15, "target_points": 30, "trail_pct": None}),
         Scenario(
             "Expiry day, decay and 3 PM cut-off",
             "Expiry Tuesday, Nifty drifts sideways. The bot holds an option for an hour after lunch, then tries "
             "to enter after 3 PM.",
             TUE, MarketParams(regimes=[Regime(375, 0, 0.8)], spike_per_hour=0, jump_per_hour=0),
             Bot(start=time(13, 0), threshold_pts=0.01, max_hold_min=60, cooldown_min=60, decide_every_s=60),
-            seed=51, start="12:55", settings={"stop_loss_points": None, "target_points": None}),
+            seed=51, start="12:55", settings={"stop_loss_points": None, "target_points": None, "stop_loss_pct": None,
+                                             "target_pct": None, "trail_pct": None}),
     ]
 
 
@@ -238,7 +241,7 @@ def main():
     rand = [run_day(sc, out / "logs") for sc in random_days(args.days)]
     (out / "results.json").write_text(json.dumps({"named": named, "random": rand}, indent=1, default=str), encoding="utf-8")
     print(json.dumps(named, indent=1, default=str)[:20000])
-    pnl = [r["realized"] for r in rand]
+    pnl = [r["net"] for r in rand]
     print("\nRandom days:", len(rand), "mean", statistics.mean(pnl), "kill", sum(r["kill_switch"] for r in rand),
           "lock", sum(r["profit_locked"] for r in rand))
     print("Output:", out)

@@ -27,6 +27,10 @@ class Position:
     avg_price: float
     stop: float | None = None
     target: float | None = None
+    best: float = 0.0                  # highest exit price (bid) seen since entry, for the trailing stop
+    trail_pct: float | None = None     # trailing stop distance; None = off
+    trailing: bool = False             # the stop has been raised by the trailing rule
+    buy_charges: float = 0.0           # charges paid on the buys still held
 
 
 class Engine:
@@ -41,6 +45,8 @@ class Engine:
         self.risk = RiskManager(settings, self.cal)
         self.positions: dict[int, Position] = {}
         self.realized = 0.0
+        self.charges = 0.0             # estimated brokerage, taxes and fees on executed orders today
+        self.orders_executed = 0       # chargeable (executed) orders today
         self.trades: list[dict] = []   # every closing sell today, for the summary
         self.best_trade = 0.0          # biggest profit from one closed position today
         self._trade_pnl: dict[int, float] = {}
@@ -57,7 +63,8 @@ class Engine:
         self._load_day()
 
     def _day_snapshot(self) -> dict:
-        return {"realized": round(self.realized, 2), "trades": self.trades, "best_trade": self.best_trade,
+        return {"realized": round(self.realized, 2), "charges": round(self.charges, 2),
+                "orders_executed": self.orders_executed, "trades": self.trades, "best_trade": self.best_trade,
                 "profit_locked": self.profit_locked, "warned": sorted(self.risk.warned),
                 "entries_blocked_reason": self.risk.entries_blocked_reason, "halted": self.risk.halted}
 
@@ -76,6 +83,8 @@ class Engine:
         except (OSError, ValueError):
             return
         self.realized = float(d.get("realized", 0.0))
+        self.charges = float(d.get("charges", 0.0))
+        self.orders_executed = int(d.get("orders_executed", 0))
         self.trades = list(d.get("trades", []))
         self.best_trade = float(d.get("best_trade", 0.0))
         self.profit_locked = d.get("profit_locked")
@@ -128,15 +137,29 @@ class Engine:
         return total
 
     def day_loss(self) -> float:
-        return max(0.0, -(self.realized + self.unrealized()))
+        return max(0.0, -(self.net_realized() + self.unrealized()))
+
+    def net_realized(self) -> float:
+        """Booked P&L after estimated charges: what the loss limit and profit lock count."""
+        return self.realized - self.charges
+
+    def order_charges(self, side: str, qty: int, price: float) -> float:
+        s, turnover = self.s, qty * price
+        brokerage = s.brokerage_per_order
+        exch = turnover * s.exchange_txn_pct / 100
+        sebi = turnover * s.sebi_per_crore / 1e7
+        stt = turnover * s.stt_sell_pct / 100 if side == "SELL" else 0.0
+        stamp = turnover * s.stamp_buy_pct / 100 if side == "BUY" else 0.0
+        gst = (brokerage + exch + sebi) * s.gst_pct / 100
+        return round(brokerage + exch + sebi + stt + stamp + gst, 2)
 
     def _check_profit_lock(self) -> None:
         """Lock new entries once the profit target is booked and nothing is open."""
         lock = self.s.profit_lock
         if lock is None or self.profit_locked or self.positions:
             return
-        if self.s.profit_lock_mode == "day" and self.realized >= lock:
-            self.profit_locked = (f"Profit target reached: ₹{self.realized:,.0f} booked today "
+        if self.s.profit_lock_mode == "day" and self.net_realized() >= lock:
+            self.profit_locked = (f"Profit target reached: ₹{self.net_realized():,.0f} booked today after charges "
                                   f"(lock at ₹{lock:,.0f}). No new entries for the rest of the day.")
         elif self.s.profit_lock_mode == "trade" and self.best_trade >= lock:
             self.profit_locked = (f"Profit target reached: one trade made ₹{self.best_trade:,.0f} "
@@ -160,7 +183,7 @@ class Engine:
             stop = entry * (1 - s.stop_loss_pct / 100)
         if s.target_points is not None:
             target = entry + s.target_points
-        elif s.target_pct is not None:
+        elif s.target_pct is not None:  # points win when both are set
             target = entry * (1 + s.target_pct / 100)
         return (round_to_tick(max(stop, t), t, up=False) if stop is not None else None,
                 round_to_tick(target, t, up=True) if target is not None else None)
@@ -269,6 +292,46 @@ class Engine:
             self._event("order", f"Cancelled {o.side.lower()} {o.contract.label} at ₹{o.limit:.2f}")
             return {"ok": True}
 
+    def _trail(self, p: Position, mark: float) -> None:
+        """Raise the stop behind the best price once the position is up trail_start_pct. Never lowers it."""
+        p.best = max(p.best, mark)
+        if not p.trail_pct or p.best < p.avg_price * (1 + self.s.trail_start_pct / 100):
+            return
+        t = p.contract.tick_size
+        new = round_to_tick(p.best * (1 - p.trail_pct / 100), t, up=False)
+        if p.stop is None or new > p.stop:
+            if not p.trailing:
+                self._event("info", f"Trailing stop on for {p.contract.label}: stop now ₹{new:.2f}, "
+                                    f"{p.trail_pct:g}% below the best price ₹{p.best:.2f}")
+            p.stop, p.trailing = new, True
+
+    def set_exits(self, token: int, stop: float | None, target: float | None,
+                  trail_pct: float | None) -> dict:
+        """Change one position's stop-loss, target (prices) and trailing distance (%). 0 or None turns one off."""
+        with self.lock:
+            p = self.positions.get(token)
+            if p is None:
+                return self._refuse("No open position in that contract")
+            m = self.mark(token)
+            stop = stop or None
+            target = target or None
+            trail_pct = trail_pct or None
+            if stop is not None and m is not None and stop >= m:
+                return self._refuse(f"Stop-loss must be below the current bid ₹{m:.2f}")
+            if target is not None and m is not None and target <= m:
+                return self._refuse(f"Target must be above the current bid ₹{m:.2f}")
+            if trail_pct is not None and not (0 < trail_pct < 100):
+                return self._refuse("Trailing stop must be between 0 and 100%")
+            t = p.contract.tick_size
+            p.stop = round_to_tick(stop, t, up=False) if stop is not None else None
+            p.target = round_to_tick(target, t, up=True) if target is not None else None
+            p.trail_pct, p.trailing = trail_pct, False
+            self._log("set_exits", token=token, stop=p.stop, target=p.target, trail_pct=trail_pct)
+            self._event("info", f"Exits for {p.contract.label}: stop {('₹%.2f' % p.stop) if p.stop else 'off'}, "
+                                f"target {('₹%.2f' % p.target) if p.target else 'off'}, "
+                                f"trailing {f'{trail_pct:g}%' if trail_pct else 'off'}")
+            return {"ok": True, "stop": p.stop, "target": p.target, "trail_pct": p.trail_pct}
+
     def _forced_exit(self, p: Position, reason: str) -> Order | None:
         """Exit for stop-loss, target, kill switch, auto-sell: no band check, must go."""
         # Your own waiting sells (S +1..+10) would hold the lots back: cancel them first.
@@ -307,22 +370,32 @@ class Engine:
         lots = o.qty // c.lot_size
         self._log("fill", order_id=o.order_id, side=o.side, symbol=c.tradingsymbol, qty=o.qty,
                   price=px, limit=o.limit, slippage_vs_limit=round(px - o.limit, 2))
+        fee = self.order_charges(o.side, o.qty, px)
+        self.charges += fee
+        self.orders_executed += 1
         if o.side == "BUY":
             p = self.positions.get(c.token)
             if p:
                 p.avg_price = (p.avg_price * p.qty + px * o.qty) / (p.qty + o.qty)
                 p.qty += o.qty
             else:
-                p = self.positions[c.token] = Position(c, o.qty, px)
+                p = self.positions[c.token] = Position(c, o.qty, px, trail_pct=self.s.trail_pct)
+            p.buy_charges += fee
             p.stop, p.target = self._exit_levels(p.avg_price)
+            p.best, p.trailing = max(p.best, px), False
             self._event("fill", f"Bought {lots} lot {c.label}, at ₹{px:.2f}")
         else:
             p = self.positions[c.token]
             pnl = (px - p.avg_price) * o.qty
             self.realized += pnl
+            share = p.buy_charges * min(1.0, o.qty / p.qty)
+            p.buy_charges -= share
+            trade_fee = round(share + fee, 2)
             self.trades.append({"t": self.clock().strftime("%H:%M:%S"), "label": c.label,
                                 "option_type": c.option_type, "lots": lots, "entry": round(p.avg_price, 2),
-                                "exit": px, "pnl": round(pnl, 2), "reason": o.reason})
+                                "exit": px, "pnl": round(pnl, 2), "charges": trade_fee,
+                                "net": round(pnl - trade_fee, 2),
+                                "pnl_pct": round((px / p.avg_price - 1) * 100, 2), "reason": o.reason})
             self._trade_pnl[c.token] = self._trade_pnl.get(c.token, 0.0) + pnl
             p.qty -= o.qty
             if p.qty <= 0:
@@ -375,9 +448,11 @@ class Engine:
                 m = self.mark(p.contract.token)
                 if m is None:
                     continue
+                self._trail(p, m)
                 if p.stop is not None and m <= p.stop:
-                    self._event("warn", f"Stop-loss hit on {p.contract.label} (₹{m:.2f} ≤ ₹{p.stop:.2f})")
-                    self._forced_exit(p, "stop-loss")
+                    why = "trailing stop" if p.trailing else "stop-loss"
+                    self._event("warn", f"{why.capitalize()} hit on {p.contract.label} (₹{m:.2f} ≤ ₹{p.stop:.2f})")
+                    self._forced_exit(p, why)
                 elif p.target is not None and m >= p.target:
                     self._event("info", f"Target hit on {p.contract.label} (₹{m:.2f} ≥ ₹{p.target:.2f})")
                     self._forced_exit(p, "target")
@@ -443,7 +518,9 @@ class Engine:
                     "symbol": p.contract.tradingsymbol,
                     "chg_pct": round((q.ltp - q.close) / q.close * 100, 2) if q and q.close else None,
                     "label": p.contract.label, "qty": p.qty, "lots": p.qty // p.contract.lot_size,
-                    "avg": p.avg_price, "mark": m, "stop": p.stop, "target": p.target,
+                    "avg": p.avg_price, "mark": m, "ltp": q.ltp if q else None, "stop": p.stop, "target": p.target,
+                    "best": p.best, "trail_pct": p.trail_pct, "trailing": p.trailing,
+                    "pnl_pct": round((m / p.avg_price - 1) * 100, 2) if m is not None else None,
                     "pnl": round((m - p.avg_price) * p.qty, 2) if m is not None else None})
             q_idx = self.quotes.get(self.s.index_token)
             banners = []
@@ -469,6 +546,11 @@ class Engine:
                 "days_left": self.cal.trading_days_left(now.date(), exp) if exp else None,
                 "lot_size": lot, "lots_per_tap": self.s.lots_per_tap, "atm": atm,
                 "positions": cols, "realized": round(self.realized, 2),
+                "charges": round(self.charges, 2), "orders_executed": self.orders_executed,
+                "net_realized": round(self.net_realized(), 2),
+                "exit_rules": {"stop_loss_pct": self.s.stop_loss_pct, "target_pct": self.s.target_pct,
+                               "stop_loss_points": self.s.stop_loss_points, "target_points": self.s.target_points,
+                               "trail_pct": self.s.trail_pct, "trail_start_pct": self.s.trail_start_pct},
                 "unrealized": round(self.unrealized(), 2), "day_loss": round(self.day_loss(), 2),
                 "limits": {"daily_loss_limit": self.s.daily_loss_limit,
                            "daily_loss_action": self.s.daily_loss_action,
@@ -478,8 +560,8 @@ class Engine:
                 "entries_blocked": self.risk.entries_blocked_reason or self.profit_locked,
                 "trades": self.trades[-50:][::-1],
                 "summary": {"closed": len(self.trades),
-                            "wins": sum(1 for t in self.trades if t["pnl"] > 0),
-                            "losses": sum(1 for t in self.trades if t["pnl"] <= 0),
+                            "wins": sum(1 for t in self.trades if t.get("net", t["pnl"]) > 0),
+                            "losses": sum(1 for t in self.trades if t.get("net", t["pnl"]) <= 0),
                             "best": max((t["pnl"] for t in self.trades), default=None),
                             "worst": min((t["pnl"] for t in self.trades), default=None)},
                 "halted": self.risk.halted, "profit_lock": self.s.profit_lock,

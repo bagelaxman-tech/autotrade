@@ -143,6 +143,14 @@ def register(app, st, check_token) -> None:
             raise HTTPException(404, "Use ce, pe or all")
         return st.engine.close_all(opt)
 
+    @app.post("/api/exits/{token}")
+    def set_exits(token: int, request: Request, stop: float | None = None, target: float | None = None,
+                  trail: float | None = None):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        return st.engine.set_exits(token, stop, target, trail)
+
     @app.post("/api/cancel/{order_id}")
     def cancel(order_id: str, request: Request):
         check_token(request)

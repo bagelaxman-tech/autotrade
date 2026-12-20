@@ -237,6 +237,12 @@ class Engine:
 
     def _forced_exit(self, p: Position, reason: str) -> Order | None:
         """Exit for stop-loss, target, kill switch, auto-sell: no band check, must go."""
+        # Your own waiting sells (S +1..+10) would hold the lots back: cancel them first.
+        for oid, o in list(self.broker.open_orders.items()):
+            if o.side == "SELL" and o.contract.token == p.contract.token and o.reason.startswith("limit"):
+                self.broker.cancel(oid)
+                self._log("cancel", order_id=oid, reason=f"replaced by {reason}")
+                self._event("order", f"Cancelled waiting sell {o.contract.label} at ₹{o.limit:.2f} ({reason})")
         free = p.qty - self._pending_sell_qty(p.contract.token)
         if free <= 0:
             return None

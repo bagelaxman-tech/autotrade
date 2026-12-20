@@ -425,3 +425,27 @@ def test_price_offset_buttons(tmp_path):
     assert eng.broker.open_orders[r["order_id"]].limit == 104.0   # not re-priced
     assert eng.cancel_order(r["order_id"])["ok"] and not eng.broker.open_orders
     assert not eng.tap_contract("BUY", c.token, "PE", 0)["ok"]
+
+
+def test_waiting_sell_does_not_block_exits(tmp_path):
+    eng, q, chain = make(tmp_path)
+    clock = {"m": 0.0}
+    eng.mono = lambda: clock["m"]
+    c = chain._by_key[(TUE, 24000, "CE")]
+    quote(q, c, 100.0)
+    assert eng.tap_contract("BUY", c.token, "CE")["ok"]
+    clock["m"] += 1
+    assert eng.tap_contract("SELL", c.token, "CE", 10)["status"] == "OPEN"
+    assert eng.close_all("CE")["ok"] and not eng.positions and not eng.broker.open_orders
+    # same for the kill switch and the stop-loss
+    clock["m"] += 1; quote(q, c, 100.0)
+    eng.tap_contract("BUY", c.token, "CE"); clock["m"] += 1
+    eng.tap_contract("SELL", c.token, "CE", 10)
+    eng.kill_switch()
+    assert not eng.positions and not eng.broker.open_orders
+    clock["m"] += 1; quote(q, c, 100.0)
+    eng.tap_contract("BUY", c.token, "CE"); clock["m"] += 1
+    eng.tap_contract("SELL", c.token, "CE", 10)
+    quote(q, c, 80.0)                       # below the 15-point stop
+    eng.monitor()
+    assert not eng.positions and any(t["reason"] == "stop-loss" for t in eng.trades)

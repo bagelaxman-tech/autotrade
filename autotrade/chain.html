@@ -69,12 +69,14 @@
   tr:hover .acts { display:flex; }
   .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; min-width:24px; height:22px; color:#fff; cursor:pointer; padding:0 4px; }
   .acts button.B { background:var(--buy); } .acts button.S { background:var(--sell); }
-  .acts .grp { display:flex; gap:2px; align-items:center; border-radius:4px; }
-  .acts .grp .off { display:none; font-size:11px; min-width:28px; }
+  .acts .grp { position:relative; display:flex; align-items:center; }
+  .acts .grp .side { display:none; position:absolute; top:50%; transform:translateY(-50%); gap:2px; padding:2px;
+                     background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.18); border-radius:4px; z-index:3; white-space:nowrap; }
+  .acts .grp .side.l { right:100%; } .acts .grp .side.r { left:100%; }
+  .acts .grp:hover .side { display:flex; }
+  .acts .grp .off { font-size:11px; min-width:28px; }
   .acts .grp .off.B { background:#e6efff; color:var(--buy); } .acts .grp .off.S { background:#fde9e7; color:var(--sell); }
-  .acts .grp:hover { background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.18); padding:2px; z-index:3; }
-  .acts .grp:hover .off { display:inline-block; }
-  .acts .grp:hover ~ .grp, .acts:has(.grp:hover) .grp:not(:hover) { display:none; }
+  .acts:has(.grp:hover) .grp:not(:hover) { visibility:hidden; }   /* B and S never move */
   .held { display:inline-block; font-size:10px; font-weight:700; padding:0 4px; border-radius:3px; color:#fff; margin:0 4px; }
   .held.ce { background:var(--ce); } .held.pe { background:var(--pe); }
   tr.spotline td { padding:0; border:0; height:20px; background:#fff !important; }
@@ -227,10 +229,14 @@ function buildRows(d) {
             b.addEventListener("click", ev => { ev.stopPropagation(); tap(act, r[opt].token, opt, off); });
             return b;
           };
-          for (const o of [-10, -5, -1]) grp.appendChild(mk(String(o), o, "off " + a,
+          const left = document.createElement("span"); left.className = "side l";
+          const right = document.createElement("span"); right.className = "side r";
+          for (const o of [-10, -5, -1]) left.appendChild(mk(String(o), o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
+          grp.appendChild(left);
           grp.appendChild(mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`));
-          for (const o of [1, 5, 10]) grp.appendChild(mk("+" + o, o, "off " + a,
+          grp.appendChild(right);
+          for (const o of [1, 5, 10]) right.appendChild(mk("+" + o, o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
           acts.appendChild(grp);
         }

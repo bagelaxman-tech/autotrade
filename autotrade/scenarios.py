@@ -130,7 +130,7 @@ def run_day(sc: Scenario, log_dir: Path) -> dict:
 
 
 def summarize(sc, eng, open_spot, close_spot, hi, lo, premium_path) -> dict:
-    recs = [json.loads(l) for l in eng.log_path.read_text().splitlines()]
+    recs = [json.loads(l) for l in eng.log_path.read_text(encoding="utf-8").splitlines()]
     orders = {r["order_id"]: r for r in recs if r["kind"] == "order"}
     fills = [r for r in recs if r["kind"] == "fill"]
     trades, entry = [], {}
@@ -236,7 +236,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     named = [run_day(sc, out / "logs") for sc in named_scenarios()]
     rand = [run_day(sc, out / "logs") for sc in random_days(args.days)]
-    (out / "results.json").write_text(json.dumps({"named": named, "random": rand}, indent=1, default=str))
+    (out / "results.json").write_text(json.dumps({"named": named, "random": rand}, indent=1, default=str), encoding="utf-8")
     print(json.dumps(named, indent=1, default=str)[:20000])
     pnl = [r["realized"] for r in rand]
     print("\nRandom days:", len(rand), "mean", statistics.mean(pnl), "kill", sum(r["kill_switch"] for r in rand),

@@ -47,8 +47,10 @@ def test_tap_any_strike_with_same_checks(tmp_path):
     assert not r["ok"] and "is PE" in r["error"]
     r = c.post(f"/api/chain/tap/buy/{otm_pe}/PE", headers=h).json()
     assert r["ok"], r
-    held = c.get("/api/chain?strikes=10").json()["rows"][2]["PE"]["held_lots"]
-    assert held == 1
+    # find the row by token: the chain re-centres if Nifty crosses a strike meanwhile
+    rows = c.get("/api/chain?strikes=10").json()["rows"]
+    held = [r["PE"]["held_lots"] for r in rows if r["PE"] and r["PE"]["token"] == otm_pe]
+    assert held == [1]
     other = d["rows"][3]["PE"]["token"]
     r = c.post(f"/api/chain/tap/sell/{other}/PE", headers=h).json()
     assert not r["ok"] and "don't hold" in r["error"]

@@ -21,7 +21,7 @@ from .instruments import OptionChain
 from .market import KiteFeed, QuoteStore, make_sim_chain
 
 log = logging.getLogger("autotrade")
-UI = (Path(__file__).parent / "ui.html").read_text()
+UI = (Path(__file__).parent / "ui.html").read_text(encoding="utf-8")
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "tailscale-user-login")
 

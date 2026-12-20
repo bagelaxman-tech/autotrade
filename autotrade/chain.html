@@ -76,7 +76,7 @@
                     background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.22); border-radius:4px; z-index:5; }
   .acts .grp.B .pop { right:100%; } .acts .grp.S .pop { left:100%; }
   .acts .grp:hover .pop { display:flex; }
-  .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; text-align:center; color:#fff; border-radius:3px; line-height:18px; }
+  .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; text-align:center; color:#fff; border-radius:3px; height:20px; width:40px; min-width:0; padding:0; }
   .acts .grp.B .pop .lbl { background:var(--buy); } .acts .grp.S .pop .lbl { background:var(--sell); }
   .acts .grp .off { font-size:11px; width:40px; height:20px; }
   .acts .grp .off.B { background:#e6efff; color:var(--buy); } .acts .grp .off.S { background:#fde9e7; color:var(--sell); }
@@ -212,8 +212,8 @@ const lakh = v => v == null ? "–" : (v / 1e5).toFixed(2);
 let state = {expiry: null, keyset: "", cells: {}, busy: false, maxOi: 1};
 
 function flash(msg, bad) {
-  const f = $("flash"); f.textContent = msg; f.style.background = bad ? "#d9443a" : "#2e9d5b";
-  f.style.display = "block"; clearTimeout(f._t); f._t = setTimeout(() => f.style.display = "none", 3500);
+  const f = $("flash"); f.textContent = msg; f.style.background = bad === "wait" ? "#b26a00" : bad ? "#d9443a" : "#2e9d5b";
+  f.style.display = "block"; clearTimeout(f._t); f._t = setTimeout(() => f.style.display = "none", Math.max(3500, msg.length * 60));
 }
 
 async function tap(action, token, opt, offset) {
@@ -223,10 +223,29 @@ async function tap(action, token, opt, offset) {
     const q = offset == null ? "" : `?offset=${offset}`;
     const r = await fetch(`/api/chain/tap/${action}/${token}/${opt}${q}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
     const j = await r.json();
-    if (j.ok) flash(`${action} ${opt === "CE" ? "CALL" : "PUT"}: order ${j.order_id} ${j.status}`, false);
-    else flash(j.error || j.detail || "Refused", true);
+    const what = `${action === "BUY" ? "Buy" : "Sell"} ${opt === "CE" ? "CALL" : "PUT"}`;
+    if (!j.ok) { flash(`${what} refused: ${j.error || j.detail || "refused"}`, true); return; }
+    // Show where the order went: Positions once it fills, Open orders while it waits at its limit price.
+    await refreshState();
+    let waiting = lastState && lastState.open_orders.find(o => o.id === j.order_id);
+    if (waiting && offset == null) {                 // a plain tap usually fills within a second
+      await new Promise(res => setTimeout(res, 900)); await refreshState();
+      waiting = lastState && lastState.open_orders.find(o => o.id === j.order_id);
+    }
+    if (waiting) {
+      flash(`${what}: waiting at ₹${fx(waiting.limit, 2)}. It moves to Positions when the price gets there. Cancel it under Open orders.`, "wait");
+      showDock("orders");
+    } else {
+      flash(`${what}: filled (order ${j.order_id})`, false);
+      showDock(action === "BUY" ? "pos" : "trades");
+    }
   } catch (e) { flash("Could not reach the app", true); }
   finally { state.busy = false; refresh(); refreshState(); }
+}
+function showDock(tab) {
+  dockTab = tab; $("dock").classList.remove("closed");
+  document.querySelectorAll("#dockh .tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === tab));
+  renderDock(); sizeDock();
 }
 
 function heads() {
@@ -277,7 +296,7 @@ function buildRows(d) {
           const pop = document.createElement("span"); pop.className = "pop";
           for (const o of [10, 5, 1]) pop.appendChild(mk("+" + o, o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
-          const lbl = document.createElement("span"); lbl.className = "lbl"; lbl.textContent = act; pop.appendChild(lbl);
+          pop.appendChild(mk(act, null, "lbl", `${act === "BUY" ? "Buy" : "Sell"} ${name} now at the ${act === "BUY" ? "offer" : "bid"} (same as ${a})`));
           for (const o of [-1, -5, -10]) pop.appendChild(mk(String(o), o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
           grp.appendChild(mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`));

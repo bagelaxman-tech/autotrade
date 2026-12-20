@@ -128,12 +128,45 @@ def create_app(settings: Settings, sim: bool = False, replay: dict | None = None
     phone_hosts = {h.lower() for h in settings.phone_hosts}
     ui_users = {u.strip().lower() for u in settings.phone_ui_users if u.strip()}
 
+    from . import remote
+    gate = remote.PinGate(remote.pin_from_env() if settings.remote_access != "off" else None)
+    app.state.pin_gate = gate
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         host = (request.headers.get("host") or "").split(":")[0].lower()
         client = request.client.host if request.client else ""
         if client not in ("127.0.0.1", "::1", "testclient"):
-            return JSONResponse({"error": "local only"}, status_code=403)
+            # Another device (phone, tablet, other PC): only your tailnet / home network, only with the PIN.
+            if not remote.client_allowed(client, settings.remote_access):
+                return JSONResponse({"error": "local only"}, status_code=403)
+            if gate.pin is None:
+                return JSONResponse({"error": "Set AUTOTRADE_PIN (6+ characters) in .env on the laptop and "
+                                              "restart the app to open it from other devices."}, status_code=403)
+            path = request.url.path
+            if path == "/pin":
+                if request.method == "POST":
+                    from urllib.parse import parse_qs
+                    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+                    nxt = (form.get("next") or ["/chain"])[0]
+                    if gate.locked(client):
+                        return HTMLResponse(remote.pin_page("Too many wrong tries. Wait 5 minutes.", nxt), 429)
+                    tok = gate.try_pin(client, (form.get("pin") or [""])[0])
+                    if tok is None:
+                        return HTMLResponse(remote.pin_page("Wrong PIN.", nxt), 403)
+                    nxt = nxt if nxt.startswith("/") and not nxt.startswith("//") else "/chain"
+                    r = RedirectResponse(nxt, status_code=303)
+                    r.set_cookie(remote.COOKIE, tok, max_age=remote.SESSION_S, httponly=True, samesite="strict")
+                    return r
+                return HTMLResponse(remote.pin_page(nxt=request.query_params.get("next", "/chain")))
+            if not gate.ok(request.cookies.get(remote.COOKIE)):
+                if request.method == "GET" and not path.startswith("/api/"):
+                    return RedirectResponse(f"/pin?next={path}", status_code=303)
+                return JSONResponse({"error": "Enter the PIN first (reload the page)."}, status_code=401)
+            if path in ("/login", "/kite/callback"):
+                return JSONResponse({"error": "Log in with Kite on the laptop itself; Kite sends you back to "
+                                              "127.0.0.1 there."}, status_code=403)
+            return await call_next(request)
         # The phone reaches us through a reverse proxy on this machine.
         proxied = host in phone_hosts or any(h in request.headers for h in PROXY_HEADERS)
         ts_user = (request.headers.get("tailscale-user-login") or "").strip().lower()
@@ -306,14 +339,39 @@ def main() -> None:
                     help="replay a saved day; the market opens when the app starts (practice only)")
     ap.add_argument("--speed", type=float, default=1.0, help="replay speed, e.g. 5 = five times faster")
     ap.add_argument("--start", default="09:15", help="replay start time HH:MM (default 09:15)")
+    ap.add_argument("--host", default=None, help='listen address, e.g. 0.0.0.0 (needs --remote and AUTOTRADE_PIN)')
+    ap.add_argument("--remote", choices=("off", "tailscale", "lan"), default=None,
+                    help="let other devices open the app with the PIN: tailscale = your tailnet, lan = also home Wi-Fi")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = load_settings(args.config)
+    if args.host or args.remote:
+        s = dataclasses.replace(s, host=args.host or s.host, remote_access=args.remote or s.remote_access)
+        if s.host not in ("127.0.0.1", "localhost", "::1") and s.remote_access == "off":
+            raise SystemExit("--host other than 127.0.0.1 needs --remote tailscale or --remote lan "
+                             "(and AUTOTRADE_PIN in .env).")
     if not s.dry_run:
         raise SystemExit("Keep dry_run = true. Real orders are switched on from the screen after "
                          "logging in with Kite (LIVE button), and the app always starts in practice.")
     import uvicorn
     print(f"\n  Practice mode. Open http://127.0.0.1:{s.port}\n")
+    if s.remote_access != "off":
+        from . import remote
+        if remote.pin_from_env() is None:
+            print("  remote_access is on but AUTOTRADE_PIN (6+ characters) is missing from .env: "
+                  "other devices will be refused.\n")
+        who = "devices on your Tailscale network" if s.remote_access == "tailscale" else \
+            "devices on your Tailscale network AND anyone on your home Wi-Fi"
+        import socket
+        try:
+            ips = sorted({a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                          if remote.client_allowed(a[4][0], s.remote_access)})
+        except OSError:
+            ips = []
+        for ip in ips:
+            print(f"  On your phone: http://{ip}:{s.port}/chain")
+        print(f"  Other devices: {who} can open http://<this laptop's IP>:{s.port}/chain after entering "
+              "the PIN.\n  Public internet addresses are always refused. Kite login only on this laptop.\n")
     load_credentials()  # loads .env so the phone token check below sees it
     if phone_api.phone_token():
         print("  Phone API on (/api/v1). Reach it only through your HTTPS proxy.\n")

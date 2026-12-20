@@ -94,6 +94,10 @@ class Settings:
     # Tailscale logins (e-mail) that may open the full screens from the phone through
     # Tailscale Serve. Empty = the phone gets only the Android app's API.
     phone_ui_users: list[str] = field(default_factory=list)
+    # Open the screens from other devices directly (no Tailscale Serve): "off", "tailscale"
+    # (your tailnet only) or "lan" (also your home Wi-Fi). Needs AUTOTRADE_PIN in .env and
+    # host = "0.0.0.0" or the laptop's Tailscale IP. See autotrade/remote.py.
+    remote_access: str = "off"
 
     def lot_qty(self, lot_size: int) -> int:
         return self.lots_per_tap * lot_size
@@ -139,8 +143,11 @@ def validate(s: Settings) -> None:
         v = getattr(s, name)
         if v is not None and not (0 < v < 100):
             raise ValueError(f"{name} must be between 0 and 100 (or left out)")
-    if s.host not in ("127.0.0.1", "localhost", "::1"):
-        raise ValueError("The app only listens on this computer (host must be 127.0.0.1)")
+    if s.remote_access not in ("off", "tailscale", "lan"):
+        raise ValueError('remote_access must be "off", "tailscale" or "lan"')
+    if s.host not in ("127.0.0.1", "localhost", "::1") and s.remote_access == "off":
+        raise ValueError('host is not 127.0.0.1, so other devices could reach the app. Set remote_access = '
+                         '"tailscale" (or "lan") and AUTOTRADE_PIN in .env, or keep host = "127.0.0.1".')
 
 
 def load_credentials() -> dict[str, str | None]:

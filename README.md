@@ -185,3 +185,15 @@ move (IV from that day's India VIX). With `--source kite` (needs Kite's historic
 a Kite login; stop the app on port 8765 first) the real option prices are used too.
 A purple REPLAY badge shows the replayed time. Replay logs go to `logs/replay/run/` and every
 start is a fresh day.
+
+## Open it from your phone on Wi-Fi or Tailscale (no Tailscale Serve)
+
+1. Add a PIN of 6 or more characters to `.env` on the laptop: `AUTOTRADE_PIN=482913` (pick your own).
+2. Start with `python -m autotrade --host 0.0.0.0 --remote lan` (add `--config ...` / `--replay ...` as usual).
+   Use `--remote tailscale` to allow only your Tailscale devices (100.x addresses), not the home Wi-Fi.
+3. Windows asks once whether Python may accept connections: allow **Private networks** only.
+4. On the phone open `http://<laptop IP>:8765/chain` (the app prints the address), enter the PIN.
+
+Public internet addresses are always refused. Five wrong PINs lock that device out for 5 minutes.
+Log in with Kite on the laptop itself. The app still starts in practice mode.
+The same settings can go in config.toml: `host = "0.0.0.0"`, `remote_access = "lan"`.

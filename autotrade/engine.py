@@ -64,7 +64,7 @@ class Engine:
     def _log(self, kind: str, **data) -> None:
         rec = {"t": self.clock().isoformat(timespec="milliseconds"), "kind": kind,
                "mode": "practice" if self.s.dry_run else "LIVE", **data}
-        with self.log_path.open("a") as f:
+        with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, default=str) + "\n")
 
     def _event(self, level: str, msg: str) -> None:

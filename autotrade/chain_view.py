@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 
 from .greeks import greeks, implied_vol, years_to_expiry
 
-PAGE = (Path(__file__).parent / "chain.html").read_text()
+PAGE = (Path(__file__).parent / "chain.html").read_text(encoding="utf-8")
 
 
 def _side(engine, c, spot: float, t: float) -> dict:

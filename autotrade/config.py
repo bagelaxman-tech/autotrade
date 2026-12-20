@@ -92,7 +92,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
     s = Settings()
     p = Path(path or os.environ.get("AUTOTRADE_CONFIG", "config.toml"))
     if p.exists():
-        data = tomllib.loads(p.read_text())
+        data = tomllib.loads(p.read_text(encoding="utf-8"))
         known = {f.name for f in fields(Settings)}
         unknown = set(data) - known
         if unknown:
@@ -130,7 +130,7 @@ def load_credentials() -> dict[str, str | None]:
     """
     env_file = Path(".env")
     if env_file.exists():
-        for line in env_file.read_text().splitlines():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)

@@ -449,3 +449,22 @@ def test_waiting_sell_does_not_block_exits(tmp_path):
     quote(q, c, 80.0)                       # below the 15-point stop
     eng.monitor()
     assert not eng.positions and any(t["reason"] == "stop-loss" for t in eng.trades)
+
+
+def test_restart_keeps_todays_loss_and_kill_switch(tmp_path):
+    eng, q, chain = make(tmp_path, stop_loss_points=None, target_points=None)
+    ce, pe = chain.atm(TUE, 24010, "CE"), chain.atm(TUE, 24010, "PE")
+    quote(q, ce, 300.0); quote(q, pe, 300.0)
+    assert eng.tap("BUY", "CE")["ok"] and eng.tap("BUY", "PE")["ok"]
+    quote(q, ce, 220.0); quote(q, pe, 220.0)
+    eng.monitor()
+    assert eng.risk.halted and eng.realized < -10_000
+    # the app restarts the same day: totals, trades and the stop carry over
+    eng2, q2, chain2 = make(tmp_path)
+    assert eng2.realized == round(eng.realized, 2) and len(eng2.trades) == 2 and eng2.risk.halted
+    quote(q2, chain2.atm(TUE, 24010, "CE"), 300.0)
+    assert not eng2.tap("BUY", "CE")["ok"]
+    assert any("Restored today's totals" in e["msg"] for e in eng2.events)
+    # the next day starts fresh
+    eng3, _, _ = make(tmp_path, at=datetime(2026, 12, 22, 10, 0, tzinfo=IST))
+    assert eng3.realized == 0 and not eng3.risk.halted

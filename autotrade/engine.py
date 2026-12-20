@@ -51,6 +51,40 @@ class Engine:
         self._placed: dict[str, float] = {}
         self.log_path = Path(settings.log_dir) / f"{self.clock():%Y-%m-%d}.jsonl"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        # Today's totals survive a restart, so restarting the app never resets the loss limit.
+        self.day_path = Path(settings.log_dir) / f"day-state-{self.clock():%Y-%m-%d}.json"
+        self._last_snap = None
+        self._load_day()
+
+    def _day_snapshot(self) -> dict:
+        return {"realized": round(self.realized, 2), "trades": self.trades, "best_trade": self.best_trade,
+                "profit_locked": self.profit_locked, "warned": sorted(self.risk.warned),
+                "entries_blocked_reason": self.risk.entries_blocked_reason, "halted": self.risk.halted}
+
+    def _save_day(self) -> None:
+        snap = self._day_snapshot()
+        if snap == self._last_snap:
+            return
+        tmp = self.day_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snap, default=str), encoding="utf-8")
+        tmp.replace(self.day_path)
+        self._last_snap = json.loads(json.dumps(snap, default=str))
+
+    def _load_day(self) -> None:
+        try:
+            d = json.loads(self.day_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        self.realized = float(d.get("realized", 0.0))
+        self.trades = list(d.get("trades", []))
+        self.best_trade = float(d.get("best_trade", 0.0))
+        self.profit_locked = d.get("profit_locked")
+        self.risk.warned = set(d.get("warned", []))
+        self.risk.entries_blocked_reason = d.get("entries_blocked_reason")
+        self.risk.halted = bool(d.get("halted", False))
+        self._last_snap = d
+        self._event("info", f"Restored today's totals after a restart: booked ₹{self.realized:,.2f}, "
+                            f"{len(self.trades)} closed trade{'s' if len(self.trades) != 1 else ''}")
 
     # ---- helpers ------------------------------------------------------------
     def expiry(self):
@@ -380,6 +414,7 @@ class Engine:
                     self._last_reprice[oid] = now
             for o in self.broker.poll():
                 self._on_fill(o)
+            self._save_day()
 
     # ---- state for the screen ----------------------------------------------
     def state(self) -> dict:

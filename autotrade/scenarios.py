@@ -98,7 +98,7 @@ class Scenario:
 
 def run_day(sc: Scenario, log_dir: Path) -> dict:
     run_dir = log_dir / sc.name.replace(" ", "_").replace(",", "").replace("₹", "")
-    for old in run_dir.glob("*.jsonl"):
+    for old in [*run_dir.glob("*.jsonl"), *run_dir.glob("day-state-*.json")]:
         old.unlink()                       # one fresh log per run
     s = Settings(log_dir=str(run_dir), holidays=[date(2026, 12, 25)],
                  **sc.settings)

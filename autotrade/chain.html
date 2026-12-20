@@ -67,6 +67,7 @@
   td.ltp { min-width:118px; }
   td.ltp .acts { left:4px; }
   tr:hover .acts { display:flex; }
+  .acts:hover { z-index:7; }            /* an open price menu may sit over the positions panel */
   .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; min-width:24px; height:22px; color:#fff; cursor:pointer; padding:0 4px; }
   .acts button.B { background:var(--buy); } .acts button.S { background:var(--sell); }
   /* Small vertical price menu: B's opens to its left, S's to its right, so neither covers B or S. */
@@ -97,7 +98,7 @@
   #chartbox .leg i { display:inline-block; width:14px; height:2px; vertical-align:middle; margin:0 4px 0 10px; }
   #chartbox .cb { display:flex; gap:14px; padding:0 16px 10px; }
   #chartbox.closed .cb { display:none; }
-  #cv { flex:1; min-width:0; height:240px; display:block; cursor:crosshair; }
+  #cv { flex:1; min-width:0; height:min(240px, 26vh); display:block; cursor:crosshair; }
   #lean { width:280px; flex:none; font-size:12px; border-left:1px solid var(--line); padding-left:14px; }
   #lean .big { font-size:16px; font-weight:700; padding:6px 10px; border-radius:4px; margin:2px 0 8px; display:inline-block; }
   #lean .big.CE { background:#e6efff; color:var(--ce); } #lean .big.PE { background:#fdeee6; color:var(--pe); } #lean .big.mix { background:#f1f2f4; color:#555; }
@@ -286,7 +287,9 @@ function buildRows(d) {
             pop.style.transform = "translateY(-50%)";
             const r = pop.getBoundingClientRect();
             const top = document.querySelector("thead").getBoundingClientRect().bottom + 2;
-            const bottom = $("dock").getBoundingClientRect().top - 2;
+            // prefer staying above the positions panel; if there isn't room, overlap it rather than cut the menu off
+            const dockTop = $("dock").getBoundingClientRect().top - 2;
+            const bottom = dockTop - top >= r.height ? dockTop : window.innerHeight - 2;
             let dy = 0;
             if (r.top < top) dy = top - r.top; else if (r.bottom > bottom) dy = bottom - r.bottom;
             pop.style.transform = `translateY(calc(-50% + ${dy}px))`;

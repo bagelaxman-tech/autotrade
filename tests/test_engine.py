@@ -231,6 +231,7 @@ def test_default_limits():
     assert (s.stop_loss_points, s.target_points) == (15, 30)
     assert (s.profit_lock, s.profit_lock_mode) == (20_000, "day")
     assert s.price_band_pct == 3.0 and s.expected_lot_size == 65
+    assert s.max_open_positions is None
 
 
 def test_live_mode_refused(tmp_path):
@@ -357,3 +358,18 @@ def test_unfilled_buy_is_cancelled(tmp_path):
     eng.monitor()
     assert not eng.broker.open_orders and not eng.positions
     assert any("didn't fill" in e["msg"] for e in eng.events)
+
+
+def test_no_position_limit_by_default(tmp_path):
+    eng, q, chain = make(tmp_path)
+    clock = {"m": 0.0}
+    eng.mono = lambda: clock["m"]
+    for k in (23900, 23950, 24000, 24050, 24100):
+        for opt in ("CE", "PE"):
+            c = chain._by_key[(TUE, k, opt)]
+            quote(q, c, 100.0)
+            clock["m"] += 1
+            assert eng.tap_contract("BUY", c.token, opt)["ok"]
+    clock["m"] += 1
+    assert eng.tap_contract("BUY", c.token, "PE")["ok"]       # add to a held strike
+    assert len(eng.positions) == 10 and eng.positions[c.token].qty == 130

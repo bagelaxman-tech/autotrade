@@ -48,7 +48,7 @@ class Settings:
 
     # --- Per-order guards ---------------------------------------------------
     max_lots_per_order: int = 1
-    max_open_positions: int = 2
+    max_open_positions: int | None = None   # None: no limit on open positions
     max_orders_per_second: int = 2
     double_tap_ms: int = 700
     entry_order_timeout_s: float = 5.0   # cancel a buy that hasn't filled after this long

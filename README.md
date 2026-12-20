@@ -88,7 +88,8 @@ and writes `sim-out/results.json`. Latest results:
 - Live prices less than 2 seconds old.
 - Limit price = offer + 1 tick (buy) or bid − 1 tick (sell), refused if more
   than 3% from the last price.
-- Max 1 lot (65 units) per order, max 2 open positions.
+- Max 1 lot (65 units) per order. No limit on how many positions you open
+  (set `max_open_positions` to add one).
 - Max 2 orders a second, and a double-tap guard.
 - Trading not stopped for the day by the loss limit.
 

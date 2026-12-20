@@ -71,7 +71,7 @@ class RiskManager:
         max_qty = self.s.max_lots_per_order * contract.lot_size
         if qty > max_qty:
             raise Refused(f"{qty} units is above the {max_qty}-unit cap per order")
-        if open_positions >= self.s.max_open_positions:
+        if self.s.max_open_positions is not None and open_positions >= self.s.max_open_positions:
             raise Refused(f"Already {open_positions} open positions (limit {self.s.max_open_positions})")
         if self.entries_blocked_reason:  # sticky for the rest of the day
             raise Refused(self.entries_blocked_reason)

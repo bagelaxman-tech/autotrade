@@ -27,7 +27,7 @@ class Settings:
     strike_step: int = 50                # Nifty strikes are 50 points apart
     expected_lot_size: int = 65          # cross-checked against Kite's instrument list
     lots_per_tap: int = 1
-    product: str = "MIS"                 # intraday
+    product: str = "NRML"                # normal / carry-forward (MIS = intraday)
 
     # --- Pricing ----------------------------------------------------------
     tick_size: float = 0.05
@@ -77,6 +77,9 @@ class Settings:
     market_open: time = time(9, 15)
     market_close: time = time(15, 30)
     expiry_day_cutoff: time = time(15, 0)  # no new entries after this on expiry day
+    # NRML positions can be held overnight. On expiry day, sell anything expiring today at
+    # this time, so nothing is left to exercise (STT on intrinsic value) or expire worthless.
+    expiry_exit_time: time | None = time(15, 15)
     holidays: list[date] = field(default_factory=list)
     special_sessions: dict[str, list[str]] = field(default_factory=dict)  # "2026-11-08" -> ["18:00","19:00"]
 
@@ -88,13 +91,16 @@ class Settings:
     # proxy on the same machine, e.g. ["autotrade.tail1234.ts.net"]. The phone
     # API also needs AUTOTRADE_PHONE_TOKEN in .env. See docs/ANDROID.md.
     phone_hosts: list[str] = field(default_factory=list)
+    # Tailscale logins (e-mail) that may open the full screens from the phone through
+    # Tailscale Serve. Empty = the phone gets only the Android app's API.
+    phone_ui_users: list[str] = field(default_factory=list)
 
     def lot_qty(self, lot_size: int) -> int:
         return self.lots_per_tap * lot_size
 
 
 def _coerce(name: str, value, default):
-    if name in ("market_open", "market_close", "expiry_day_cutoff") and isinstance(value, str):
+    if name in ("market_open", "market_close", "expiry_day_cutoff", "expiry_exit_time") and isinstance(value, str):
         h, m = value.split(":")
         return time(int(h), int(m))
     if name == "holidays":

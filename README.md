@@ -153,3 +153,19 @@ The app always starts in practice. To send real orders:
    Kite's rejections (IP, margin, market closed, expired login) are shown in plain words.
 5. **Back to practice** (only when flat) or restarting the app turns LIVE off.
    Live and practice keep separate day totals; the ₹10k kill switch and ₹20k lock apply to LIVE.
+
+## On your phone
+
+The chain page works on a phone: only OI and LTP per side, B and S always
+visible, and tapping B or S opens a price sheet (+10 … -10 and BUY/SELL now).
+
+The app listens on this computer only. To open it from your phone privately:
+
+1. Install Tailscale on the laptop and the phone, signed in to the same account.
+2. On the laptop: `tailscale serve --bg 8765` (Serve, not Funnel: Funnel is public).
+3. In config.toml: `phone_hosts = ["<laptop-name>.<tailnet>.ts.net"]` and
+   `phone_ui_users = ["<your Tailscale login e-mail>"]`, then restart the app.
+4. On the phone open `https://<laptop-name>.<tailnet>.ts.net/chain`.
+
+Log in with Kite on the laptop (Kite's redirect goes to 127.0.0.1). The laptop
+must stay on and awake while you trade from the phone.

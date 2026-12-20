@@ -33,6 +33,7 @@ trail_pct = 10               # ...and follows the best price, 10% below it
 # target_points = 30          # ₹1,950 per lot
 
 expiry_day_cutoff = "15:00"
+expiry_exit_time = "15:15"   # sell positions expiring today at this time (NRML carry-forward)
 
 # NSE trading holidays. Add next year's list when NSE publishes it.
 holidays = ["2026-12-25"]
@@ -42,3 +43,5 @@ holidays = ["2026-12-25"]
 # Android app: host name(s) your HTTPS proxy serves this app under.
 # Also set AUTOTRADE_PHONE_TOKEN in .env. See docs/ANDROID.md.
 # phone_hosts = ["autotrade.your-tailnet.ts.net"]
+# Open the full screens from your phone over Tailscale (your Tailscale login e-mail):
+# phone_ui_users = ["you@gmail.com"]

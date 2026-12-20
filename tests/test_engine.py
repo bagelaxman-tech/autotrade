@@ -503,3 +503,31 @@ def test_charges_and_edit_exits(tmp_path):
     sell_fee = eng.order_charges("SELL", 65, eng.trades[-1]["exit"])
     assert sell_fee > eng.order_charges("BUY", 65, eng.trades[-1]["exit"])   # STT is on the sell side
     assert eng.state()["net_realized"] == round(eng.realized - eng.charges, 2)
+
+
+def test_nrml_default_and_practice_positions_carry_over(tmp_path):
+    eng, q, chain = make(tmp_path)
+    assert eng.s.product == "NRML" and eng.broker.product in ("NRML", "MIS")
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 100.0)
+    assert eng.tap("BUY", "CE")["ok"]
+    eng.monitor()
+    # the app restarts (or it is the next morning): the practice position is still there, with its exits
+    eng2, q2, _ = make(tmp_path)
+    p = eng2.positions[ce.token]
+    assert p.qty == 65 and p.stop == eng.positions[ce.token].stop
+    assert any("Carried over practice position" in e["msg"] for e in eng2.events)
+
+
+def test_expiry_day_exit(tmp_path):
+    eng, q, chain = make(tmp_path, at=datetime(2026, 12, 22, 14, 50, tzinfo=IST))   # expiry Tuesday
+    ce = chain.atm(TUE, 24010, "CE")
+    quote(q, ce, 50.0)
+    assert eng.tap("BUY", "CE")["ok"]
+    eng.monitor()
+    eng.clock.dt = datetime(2026, 12, 22, 15, 10, tzinfo=IST)
+    eng.monitor()
+    assert ce.token in eng.positions                     # 15:10: still held
+    eng.clock.dt = datetime(2026, 12, 22, 15, 15, tzinfo=IST)
+    eng.monitor()
+    assert ce.token not in eng.positions and eng.trades[-1]["reason"] == "expiry exit"

@@ -111,6 +111,7 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
 
     phone_token = phone_api.phone_token()
     phone_hosts = {h.lower() for h in settings.phone_hosts}
+    ui_users = {u.strip().lower() for u in settings.phone_ui_users if u.strip()}
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -120,6 +121,11 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
             return JSONResponse({"error": "local only"}, status_code=403)
         # The phone reaches us through a reverse proxy on this machine.
         proxied = host in phone_hosts or any(h in request.headers for h in PROXY_HEADERS)
+        ts_user = (request.headers.get("tailscale-user-login") or "").strip().lower()
+        if proxied and ts_user and ts_user in ui_users:
+            # Your own phone over Tailscale Serve (only your tailnet can reach it, and Tailscale
+            # vouches for who you are): the full screens, same as on the laptop.
+            return await call_next(request)
         if proxied:
             path = request.url.path
             if phone_token is None or not phone_api.phone_path_allowed(path):

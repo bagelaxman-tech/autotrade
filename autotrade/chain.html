@@ -132,6 +132,42 @@
   #bnr span.danger { background:var(--down); color:#fff; } #bnr span.warn { background:#ffe1d6; color:#8a2b00; }
   #dock .ev { padding:3px 16px; border-bottom:1px dashed var(--line); font-size:12px; }
   #dock .ev.danger { color:var(--down); font-weight:600; } #dock .ev.warn { color:#a14400; } #dock .ev.refused { color:var(--down); } #dock .ev.fill { color:var(--up); }
+
+  /* ---- touch screens: B/S always shown, tap opens a price sheet at the bottom ---- */
+  .acts .grp .pop .ttl { display:none; }
+  body.touch tr .acts { display:flex; position:static; transform:none; margin-top:3px; justify-content:flex-end; }
+  body.touch td.ltp .acts { left:auto; }
+  body.touch .acts button { min-width:34px; height:30px; font-size:13px; }
+  body.touch .acts .grp:hover .pop { display:none; }
+  body.touch .acts .grp.open .pop { display:flex; position:fixed; left:8px; right:8px; top:auto; bottom:calc(var(--dock, 40px) + 8px);
+      transform:none !important; flex-direction:row; flex-wrap:wrap; justify-content:center; gap:8px; padding:12px; z-index:30;
+      box-shadow:0 6px 30px rgba(0,0,0,.35); border-radius:10px; }
+  body.touch .acts .grp.open .pop .ttl { display:block; width:100%; text-align:center; font-weight:700; font-size:14px; }
+  body.touch .acts .grp .off, body.touch .acts .grp .pop .lbl { width:auto; min-width:56px; height:44px; font-size:15px; }
+  body.touch .acts .grp .pop .lbl { min-width:100%; order:10; }
+  body.touch .grp.open > button { outline:3px solid #333; }
+  /* ---- phones ---- */
+  @media (max-width: 760px) {
+    body { font-size:12px; }
+    .bar { padding:6px 8px; gap:4px; }
+    .bar .row { gap:8px; }
+    #meta, .cols a, .leg, #c-note { display:none; }
+    .sum { gap:10px; } .sum b { font-size:13px; } .meter { width:70px; }
+    .closeall { margin-left:0; } .cab, .killb { padding:6px 8px; font-size:11px; }
+    #chartbox .ch { padding:4px 8px; gap:6px; flex-wrap:wrap; }
+    #chartbox .cb { flex-direction:column; padding:0 8px 8px; }
+    #cv { height:200px; } #lean { width:auto; border-left:0; padding-left:0; max-height:none; }
+    td { padding:6px 4px; } td.ltp { min-width:0; } td.strike { min-width:56px; }
+    #dock .dh { padding:6px 8px; gap:8px; flex-wrap:wrap; } #dock .rules { display:none; }
+    #dock .db { max-height:40vh; } #dock table { font-size:12px; }
+    .exitin { width:62px; }
+    /* phone: only OI, LTP and the strike, so the chain fits the screen */
+    #tbl td.g, #tbl td.iv, #tbl td.vol, #tbl td.oic, #tbl td.ba, #tbl td.chg,
+    #tbl th.g, #tbl th.iv, #tbl th.vol, #tbl th.oic, #tbl th.ba, #tbl th.chg { display:none; }
+    .colpick { display:none; }
+    html, body { overflow-x:hidden; }
+    #dock .db { overflow-x:auto; }
+  }
 </style>
 </head>
 <body>
@@ -293,8 +329,14 @@ function heads() {
   const vis = cols => cols.filter(c => !hidden(c.cls)).length;
   $("calls-h").colSpan = vis(CALL_COLS); $("puts-h").colSpan = vis(PUT_COLS);
 }
+const TOUCH = matchMedia("(hover: none)").matches;
+const PHONE = () => matchMedia("(max-width: 760px)").matches;
+if (TOUCH) document.body.classList.add("touch");
+function closeMenus() { document.querySelectorAll(".grp.open").forEach(g => g.classList.remove("open")); }
+document.addEventListener("click", ev => { if (!ev.target.closest(".grp")) closeMenus(); });
 function hidden(cls) {
   const t = $("tbl").classList;
+  if (PHONE() && cls !== "oi" && cls !== "ltp") return true;     // phone: OI and LTP only
   return (cls === "g" && t.contains("hide-greeks")) || (cls === "iv" && t.contains("hide-iv")) ||
          (cls === "vol" && t.contains("hide-vol")) || (cls === "ba" && t.contains("hide-ba")) ||
          (cls === "oic" && t.contains("hide-oichg"));
@@ -325,16 +367,22 @@ function buildRows(d) {
           const grp = document.createElement("span"); grp.className = "grp " + a;
           const mk = (label, off, cls, title) => {
             const b = document.createElement("button"); b.className = cls; b.textContent = label; b.title = title;
-            b.addEventListener("click", ev => { ev.stopPropagation(); tap(act, r[opt].token, opt, off); });
+            b.addEventListener("click", ev => { ev.stopPropagation(); closeMenus(); tap(act, r[opt].token, opt, off); });
             return b;
           };
           const pop = document.createElement("span"); pop.className = "pop";
+          const ttl = document.createElement("span"); ttl.className = "ttl"; ttl.textContent = `${act} ${name}`; pop.appendChild(ttl);
           for (const o of [10, 5, 1]) pop.appendChild(mk("+" + o, o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
           pop.appendChild(mk(act, null, "lbl", `${act === "BUY" ? "Buy" : "Sell"} ${name} now at the ${act === "BUY" ? "offer" : "bid"} (same as ${a})`));
           for (const o of [-1, -5, -10]) pop.appendChild(mk(String(o), o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
-          grp.appendChild(mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`));
+          const main = mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`);
+          if (TOUCH) {   // phones have no hover: the first tap opens the price sheet, the sheet's BUY/SELL sends
+            const fresh = main.cloneNode(true);
+            fresh.addEventListener("click", ev => { ev.stopPropagation(); const was = grp.classList.contains("open"); closeMenus(); grp.classList.toggle("open", !was); });
+            grp.appendChild(fresh);
+          } else grp.appendChild(main);
           grp.appendChild(pop);
           grp.addEventListener("mouseenter", () => {
             // keep the menu clear of the sticky headings and the positions panel
@@ -819,7 +867,7 @@ window.addEventListener("resize", drawChart);
 applyCols();
 setInterval(refresh, 1000); refresh();
 setInterval(refreshState, 1000); refreshState();
-window.addEventListener("resize", sizeDock);
+window.addEventListener("resize", () => { sizeDock(); heads(); });
 </script>
 </body>
 </html>

@@ -63,6 +63,9 @@ class Engine:
         self.day_path = Path(settings.log_dir) / f"day-state-{mode}{self.clock():%Y-%m-%d}.json"
         self._last_snap = None
         self._load_day()
+        self.pos_path = Path(settings.log_dir) / "practice-positions.json"
+        self._expiry_noted: set[int] = set()
+        self._load_positions()
 
     def _day_snapshot(self) -> dict:
         return {"realized": round(self.realized, 2), "charges": round(self.charges, 2),
@@ -294,6 +297,61 @@ class Engine:
             self._event("order", f"Cancelled {o.side.lower()} {o.contract.label} at ₹{o.limit:.2f}")
             return {"ok": True}
 
+    def _expiry_exits(self) -> None:
+        """NRML positions can be carried; on expiry day sell what expires today before the close."""
+        t = self.s.expiry_exit_time
+        if t is None:
+            return
+        now = self.clock()
+        if not self.cal.is_open(now) or now.time() < t:
+            return
+        for p in list(self.positions.values()):
+            if p.contract.expiry == now.date() and self._pending_sell_qty(p.contract.token) < p.qty:
+                if p.contract.token not in self._expiry_noted:
+                    self._expiry_noted.add(p.contract.token)
+                    self._event("warn", f"{p.contract.label} expires today: selling it at {t:%H:%M} "
+                                        f"so nothing is left to exercise or expire")
+                self._forced_exit(p, "expiry exit")
+
+    def _save_positions(self) -> None:
+        """Practice positions are kept on disk so NRML trades survive a restart or the next day."""
+        if not self.s.dry_run:
+            return                      # LIVE positions live in Kite and are picked up from there
+        rows = [{"token": p.contract.token, "symbol": p.contract.tradingsymbol, "qty": p.qty, "avg": p.avg_price,
+                 "stop": p.stop, "target": p.target, "trail_pct": p.trail_pct, "best": p.best,
+                 "trailing": p.trailing, "buy_charges": p.buy_charges} for p in self.positions.values()]
+        snap = json.dumps(rows)
+        if snap == getattr(self, "_pos_snap", None):
+            return
+        tmp = self.pos_path.with_suffix(".tmp")
+        tmp.write_text(snap, encoding="utf-8")
+        tmp.replace(self.pos_path)
+        self._pos_snap = snap
+
+    def _load_positions(self) -> None:
+        if not self.s.dry_run:
+            return
+        try:
+            rows = json.loads(self.pos_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        today = self.clock().date()
+        for r in rows:
+            try:
+                c = self.chain.by_token(int(r["token"]))
+            except (KeyError, ValueError):
+                c = None
+            if c is None or c.tradingsymbol != r.get("symbol") or c.expiry < today:
+                self._event("warn", f"Practice position {r.get('symbol')} from earlier is not in today's "
+                                    f"contract list (expired?), so it was dropped")
+                continue
+            self.positions[c.token] = Position(c, int(r["qty"]), float(r["avg"]), r.get("stop"), r.get("target"),
+                                               float(r.get("best") or r["avg"]), r.get("trail_pct"),
+                                               bool(r.get("trailing")), float(r.get("buy_charges") or 0))
+            self._event("info", f"Carried over practice position {c.label}: {int(r['qty']) // c.lot_size} lot "
+                                f"at ₹{float(r['avg']):.2f}")
+        self._pos_snap = json.dumps(rows)
+
     def adopt_positions(self, net_rows: list[dict]) -> list[str]:
         """Take over Nifty option positions already open in Kite (after a restart), so exits and limits apply."""
         notes = []
@@ -483,6 +541,7 @@ class Engine:
                 self._on_fill(o)
             for level, msg in self.broker.notes():
                 self._event(level, msg)
+            self._expiry_exits()
             # stop-loss and target
             for p in list(self.positions.values()):
                 m = self.mark(p.contract.token)
@@ -530,6 +589,7 @@ class Engine:
             for o in self.broker.poll():
                 self._on_fill(o)
             self._save_day()
+            self._save_positions()
 
     # ---- state for the screen ----------------------------------------------
     def state(self) -> dict:

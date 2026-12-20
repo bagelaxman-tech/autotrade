@@ -215,7 +215,7 @@ class ReplayMarket(RealisticMarket):
         self.prev_spot = float(prev) if prev else bars[0][1]
         self.real = {k: {int(r[0]): r for r in v} for k, v in (data.get("options") or {}).items()}
         self.now_ts = self.t_first
-        self._recent: list[float] = []
+        self._stepped = False
 
     # where are we in the day
     def bar_index(self, ts: float) -> tuple[int, float]:
@@ -238,21 +238,36 @@ class ReplayMarket(RealisticMarket):
         done = self.bars[:i]
         return done + [partial_bar(self.bars[i], f)] if f > 0 or not done else done
 
+    def _vol_target(self) -> float:
+        """How busy the market is: average one-minute range of the last 15 minutes against a normal
+        minute. Only what has happened so far counts (the current minute up to now)."""
+        i, f = self.bar_index(self.now_ts)
+        done = self.bars[max(0, i - 15): i]
+        cur = partial_bar(self.bars[i], f)
+        ranges = [b[2] - b[3] for b in done] + ([cur[2] - cur[3]] if f > 0 else [])
+        if not ranges:
+            return 1.0
+        return min(2.0, max(0.7, (sum(ranges) / len(ranges)) / (0.0004 * self.spot)))
+
     def step(self, now: datetime, dt_s: float, ts: float) -> None:
+        prev_ts = self.now_ts if self._stepped else None
         self.now_ts = now.timestamp()
         self.spot = self.spot_at(self.now_ts)
-        # fast markets: the last ~15 minutes' range against a normal minute, for spreads and IV
-        i, _ = self.bar_index(self.now_ts)
-        rng_pts = [b[2] - b[3] for b in self.bars[max(0, i - 15): i + 1]]
-        normal = 0.0004 * self.spot
-        self.vol_mult = min(2.5, max(0.7, (sum(rng_pts) / len(rng_pts)) / normal)) if rng_pts else 1.0
+        target = self._vol_target()
+        if prev_ts is None:
+            self.vol_mult = 1.0 if self.now_ts <= self.t_first + 60 else target
+        else:
+            # eases toward the target over ~20 replayed minutes, so option prices never jump on it
+            dt_min = max(0.0, self.now_ts - prev_ts) / 60
+            self.vol_mult += (target - self.vol_mult) * min(1.0, dt_min / 20)
+        self._stepped = True
         self.quotes.update(self.index_token, round(self.spot, 2), None, None, ts,
                            close=round(self.prev_spot, 2))
         self._quote_options(now, ts)
 
     def iv_for(self, strike: float) -> float:
         m = math.log(strike / self.spot)
-        level = self.p.atm_iv * (0.85 + 0.15 * self.vol_mult)
+        level = self.p.atm_iv * (0.92 + 0.08 * self.vol_mult)   # fast markets lift IV a little
         return max(0.05, level * (1 - 1.2 * m + 25 * m * m))
 
     def _real_price(self, c) -> float | None:

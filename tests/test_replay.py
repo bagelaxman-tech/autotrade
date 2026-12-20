@@ -147,3 +147,32 @@ def test_replay_file_round_trip(tmp_path):
     s, data = saved(tmp_path)
     raw = json.loads(replay_path(s.log_dir, DAY).read_text())
     assert raw["source"] == "test" and len(raw["bars"]) == 375 and data["date"] == DAY
+
+
+def test_quiet_market_after_a_wild_first_minute_does_not_crush_option_prices():
+    """Laxman's Friday replay: a 110-point first minute, then flat. Premiums must not slide on their own."""
+    import random as _r
+    from autotrade.config import Settings as _S
+    from autotrade.instruments import OptionChain
+    from autotrade.market import QuoteStore, make_sim_chain
+    from autotrade.market_calendar import MarketCalendar
+    from autotrade.replay import ReplayMarket
+    rows = [(ts(9, 15), 25700, 25712, 25590, 25600)]
+    rows += [(ts(9, 15) + 60 * i, 25600, 25603, 25597, 25600) for i in range(1, 60)]
+    data = {"bars": _clean_bars(rows, DAY), "prev_day": {"h": 25750, "l": 25600, "c": 25660}, "vix": 11.0,
+            "options": {}}
+    s = _S()
+    s.special_sessions[DAY.isoformat()] = ["09:15", "15:30"]
+    chain_rows = make_sim_chain(DAY, spot=25700)
+    ch, q = OptionChain(chain_rows, "NIFTY"), QuoteStore()
+    m = ReplayMarket(ch, ch.current_expiry(DAY), q, 256265, data, _r.Random(1), MarketCalendar(s).is_trading_day)
+    ce = next(c for c in ch.contracts if c.strike == 25600 and c.option_type == "CE" and c.expiry == m.expiry)
+    m.step(datetime.fromtimestamp(ts(9, 15), IST), 0, 0)
+    assert m.vol_mult == 1.0                       # no peeking at the first minute's range
+    seen = []
+    for sec in range(60, 45 * 60, 5):              # replay ticks every 5 s of market time
+        m.step(datetime.fromtimestamp(ts(9, 15) + sec, IST), 0.5, 0)
+        seen.append(q.get(ce.token).bid)
+    assert max(seen) / min(seen) < 1.12            # only time decay and a mild IV lift, no 15% slide
+    jumps = [abs(b / a - 1) for a, b in zip(seen, seen[1:])]
+    assert max(jumps) < 0.01                       # never a gap that jumps over a stop

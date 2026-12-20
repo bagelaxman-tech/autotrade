@@ -125,6 +125,11 @@ def register(app, st, check_token) -> None:
         out = {"interval": m, "bars": st.candles.bars(m),
                "spot": idx.ltp if idx else None, "prev_close": idx.close if idx else None,
                "sim": bool(getattr(st, "sim", False)), "prev_day": st.prev_day}
+        ri = getattr(st, "replay_info", None)
+        if ri:
+            out["replay"] = {"date": ri["date"], "time": ri["clock"]().strftime("%H:%M:%S"),
+                             "speed": ri["speed"], "real_options": ri["real_options"],
+                             "done": st.replay.finished()}
         if st.prev_day:
             out["pivots"] = pivots(st.prev_day["h"], st.prev_day["l"], st.prev_day["c"])
         iv = atm_iv(st.engine) if st.engine is not None else None

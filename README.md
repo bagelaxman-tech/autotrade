@@ -169,3 +169,19 @@ The app listens on this computer only. To open it from your phone privately:
 
 Log in with Kite on the laptop (Kite's redirect goes to 127.0.0.1). The laptop
 must stay on and awake while you trade from the phone.
+
+## Replay a past day (weekend practice)
+
+Plays back a real trading day as if the market opens when the app starts. Practice orders only.
+
+```
+python -m autotrade.replay fetch 2026-12-18                # real Nifty minutes from Yahoo, no login (kept ~7 days)
+python -m autotrade --replay 2026-12-18                    # opens at 09:15 of that day, real time
+python -m autotrade --replay 2026-12-18 --speed 5 --start 11:00   # 5x faster, from 11:00
+```
+
+Nifty follows that day's real one-minute candles. Option prices are modelled from the real Nifty
+move (IV from that day's India VIX). With `--source kite` (needs Kite's historical data add-on and
+a Kite login; stop the app on port 8765 first) the real option prices are used too.
+A purple REPLAY badge shows the replayed time. Replay logs go to `logs/replay/run/` and every
+start is a fresh day.

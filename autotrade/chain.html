@@ -168,6 +168,7 @@
     html, body { overflow-x:hidden; }
     #dock .db { overflow-x:auto; }
   }
+  .replay { background:#5b3fd6; color:#fff; font-weight:600; font-size:12px; padding:2px 8px; border-radius:3px; margin-left:6px; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -178,6 +179,7 @@
   <span><b id="spot">–</b> <span id="spotchg" class="muted"></span></span>
   <span class="muted" id="meta"></span>
   <span class="mode" id="mode" title="Practice: no real orders. Click to switch.">PRACTICE</span>
+  <span class="replay" id="replay" hidden></span>
   <span id="modebox" hidden>
     <span id="mb-live">Real orders to Kite. Type <b>LIVE</b>: <input id="mb-in" size="5" autocomplete="off"> <button id="mb-go" class="cab all">Go live</button></span>
     <span id="mb-prac" hidden><button id="mb-back" class="cab ce">Back to practice</button></span>
@@ -683,7 +685,12 @@ function ema(vals, n) { const k = 2 / (n + 1); let e = null; return vals.map(v =
 async function loadChart() {
   let d; try { d = await (await fetch(`/api/nifty?interval=${chart.m}`)).json(); } catch (e) { return; }
   chart.data = d;
-  $("c-note").textContent = d.sim ? "practice prices; bars before the app started are made up" : "";
+  const r = d.replay;
+  $("c-note").textContent = r ? `real Nifty of ${r.date}; ${r.real_options ? "real" : "modelled"} option prices`
+    : d.sim ? "practice prices; bars before the app started are made up" : "";
+  $("replay").hidden = !r;
+  if (r) $("replay").textContent = `REPLAY ${new Date(r.date + "T00:00:00").toLocaleDateString("en-IN", {weekday: "short", day: "2-digit", month: "short"})} · ${r.time}`
+    + (r.speed !== 1 ? ` · ${r.speed}x` : "") + (r.done ? " · day over" : "");
   drawChart(); lean();
 }
 // Support and resistance candidates: option OI walls, pivots and the previous day's high / low / close.
@@ -829,7 +836,7 @@ function lean() {
   box.innerHTML = "";
   const big = document.createElement("div"); big.className = "big " + cls + (blink ? " blink" : ""); big.textContent = txt; box.appendChild(big);
   if (why) { const w = document.createElement("div"); w.className = "why " + cls;
-    w.textContent = why + (d.sim ? " (practice data, not the real market)" : ""); box.appendChild(w); }
+    w.textContent = why + (d.replay ? ` (replay of ${d.replay.date})` : d.sim ? " (practice data, not the real market)" : ""); box.appendChild(w); }
   const ul = document.createElement("ul");
   sig.forEach(([v, t]) => { const li = document.createElement("li"); const b = document.createElement("b");
     b.textContent = v > 0 ? "▲" : v < 0 ? "▼" : "•"; b.className = v > 0 ? "up" : v < 0 ? "down" : "muted";

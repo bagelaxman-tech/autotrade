@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
 import secrets
 import threading
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -59,11 +60,14 @@ class AppState:
         self.creds = load_credentials()
         self.candles = Candles()          # Nifty 50 chart on the option chain page
         self.prev_day: dict | None = None  # previous session's high / low / close, for pivots
+        self.replay = None                 # ReplayMarket when playing back a past day
+        self.replay_info: dict | None = None
 
-    def start_engine(self, rows: list[dict], slippage=None) -> None:
+    def start_engine(self, rows: list[dict], slippage=None, clock=None) -> None:
         chain = OptionChain(rows, self.s.underlying)
         broker = DryRunBroker(self.quotes, self.s.product, slippage=slippage)
-        self.engine = Engine(self.s, chain, self.quotes, broker)
+        self.engine = (Engine(self.s, chain, self.quotes, broker) if clock is None
+                       else Engine(self.s, chain, self.quotes, broker, clock=clock))
         threading.Thread(target=self._loop, daemon=True, name="monitor").start()
 
     def _loop(self) -> None:
@@ -72,7 +76,9 @@ class AppState:
             try:
                 self.engine.monitor()
                 idx = self.quotes.get(self.s.index_token)
-                if idx is not None:
+                if self.replay is not None:
+                    self.candles.set_bars(self.replay.bars_so_far())   # that day's real bars so far
+                elif idx is not None:
                     self.candles.add(idx.ts, idx.ltp)
                 if self.feed is not None and isinstance(self.feed, KiteFeed) and time.time() - last_sub > 5:
                     spot = self.engine.spot()
@@ -104,7 +110,16 @@ def _load_history(st: AppState) -> None:
         log.info("Previous day's high/low not loaded (%s); pivots hidden", e)
 
 
-def create_app(settings: Settings, sim: bool = False) -> FastAPI:
+def create_app(settings: Settings, sim: bool = False, replay: dict | None = None,
+               speed: float = 1.0, start: str = "09:15") -> FastAPI:
+    """replay: a day saved by `python -m autotrade.replay fetch` (see replay.load_day)."""
+    if replay is not None:
+        sim = True                                   # practice only, never Kite orders
+        settings = dataclasses.replace(settings, log_dir=str(Path(settings.log_dir) / "replay" / "run"))
+        run_dir = Path(settings.log_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        for old in [*run_dir.glob("day-state-*.json"), *run_dir.glob("practice-positions.json")]:
+            old.unlink()                             # every replay starts a fresh day
     st = AppState(settings, sim)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.st = st
@@ -144,7 +159,27 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
             raise HTTPException(403, "This page is out of date (the app was restarted). "
                                      "Reload the page and tap again.")
 
-    if sim:
+    if replay is not None:
+        import random
+        from .market_calendar import MarketCalendar
+        from .replay import ReplayClock, ReplayFeed, ReplayMarket
+        from .sim import sim_start, slippage_model
+        day = replay["date"]
+        settings.special_sessions.setdefault(day.isoformat(), ["09:15", "15:30"])
+        clock = ReplayClock(sim_start(day, start), speed)
+        rows = make_sim_chain(day, spot=replay["bars"][0][1], lot_size=settings.expected_lot_size)
+        chain = OptionChain(rows, settings.underlying)
+        mkt = ReplayMarket(chain, chain.current_expiry(day), st.quotes, settings.index_token, replay,
+                           random.Random(7), MarketCalendar(settings).is_trading_day)
+        st.feed = ReplayFeed(mkt, clock)
+        st.feed.start()
+        st.replay, st.prev_day = mkt, replay.get("prev_day")
+        st.candles.set_bars(mkt.bars_so_far())
+        st.replay_info = {"date": day.isoformat(), "speed": clock.speed,
+                          "real_options": bool(replay.get("options")), "clock": clock}
+        st.start_engine(rows, slippage=slippage_model(random.Random(), mkt), clock=clock)
+        st.user = f"Replay of {day:%a %d %b %Y} (practice)"
+    elif sim:
         today = now_ist().date()
         # Practice with made-up prices: treat today as open all day.
         settings.special_sessions.setdefault(today.isoformat(), ["00:00", "23:59"])
@@ -267,6 +302,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="One-tap Nifty options (practice mode by default)")
     ap.add_argument("--config", default=None, help="path to config.toml")
     ap.add_argument("--sim", action="store_true", help="practise with made-up prices, no Kite login")
+    ap.add_argument("--replay", metavar="YYYY-MM-DD", default=None,
+                    help="replay a saved day; the market opens when the app starts (practice only)")
+    ap.add_argument("--speed", type=float, default=1.0, help="replay speed, e.g. 5 = five times faster")
+    ap.add_argument("--start", default="09:15", help="replay start time HH:MM (default 09:15)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = load_settings(args.config)
@@ -278,7 +317,14 @@ def main() -> None:
     load_credentials()  # loads .env so the phone token check below sees it
     if phone_api.phone_token():
         print("  Phone API on (/api/v1). Reach it only through your HTTPS proxy.\n")
-    uvicorn.run(create_app(s, sim=args.sim), host=s.host, port=s.port, log_level="warning")
+    replay = None
+    if args.replay:
+        from .replay import load_day, replay_path
+        replay = load_day(replay_path(s.log_dir, date.fromisoformat(args.replay)))
+        print(f"  Replaying {replay['date']:%a %d %b %Y} from {args.start} at {args.speed:g}x speed. "
+              "Practice orders only.")
+    uvicorn.run(create_app(s, sim=args.sim, replay=replay, speed=args.speed, start=args.start),
+                host=s.host, port=s.port, log_level="warning")
 
 
 if __name__ == "__main__":

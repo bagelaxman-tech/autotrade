@@ -47,6 +47,12 @@ class Candles:
             for t, o, h, l, c in bars:
                 self._bars.setdefault(int(t // 60 * 60), [o, h, l, c])
 
+    def set_bars(self, bars) -> None:
+        """Replace everything with these (minute start epoch s, o, h, l, c) bars (replay mode)."""
+        with self._lock:
+            self._bars = {int(t // 60 * 60): [o, h, l, c] for t, o, h, l, c in bars[-self.max_bars:]}
+            self._day = datetime.fromtimestamp(bars[-1][0], IST).date() if bars else None
+
     def bars(self, interval_min: int = 1) -> list[dict]:
         """Bars merged to interval_min minutes, oldest first."""
         step = max(1, int(interval_min)) * 60

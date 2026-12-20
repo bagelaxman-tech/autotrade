@@ -101,9 +101,13 @@
   #chartbox .leg i { display:inline-block; width:14px; height:2px; vertical-align:middle; margin:0 4px 0 10px; }
   #chartbox .cb { display:flex; gap:14px; padding:0 16px 10px; }
   #chartbox.closed .cb { display:none; }
-  #cv { flex:1; min-width:0; height:min(300px, 32vh); display:block; cursor:crosshair; }
+  #cv { flex:1; min-width:0; height:min(240px, 24vh); display:block; cursor:crosshair; }
   #lean { width:280px; flex:none; font-size:12px; border-left:1px solid var(--line); padding-left:14px; }
   #lean .big { font-size:16px; font-weight:700; padding:6px 10px; border-radius:4px; margin:2px 0 8px; display:inline-block; }
+  #lean .big.blink { animation:blink 1s ease-in-out infinite; box-shadow:0 0 0 2px currentColor; }
+  #lean .big.blink.CE { background:#1565c0; color:#fff; } #lean .big.blink.PE { background:#c2410c; color:#fff; }
+  @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+  #lean .why { font-weight:600; margin:-4px 0 6px; } #lean .why.CE { color:var(--ce); } #lean .why.PE { color:var(--pe); }
   #lean .big.CE { background:#e6efff; color:var(--ce); } #lean .big.PE { background:#fdeee6; color:var(--pe); } #lean .big.mix { background:#f1f2f4; color:#555; }
   #lean ul { list-style:none; padding:0; margin:0 0 8px; } #lean li { padding:2px 0; display:flex; gap:6px; }
   #lean li b { width:14px; text-align:center; }
@@ -112,7 +116,10 @@
   #lean .rng { position:relative; height:8px; background:#eef0f3; border-radius:4px; margin:6px 0 2px; }
   #lean .rng i { position:absolute; top:0; bottom:0; border-radius:4px; }
   #lean .rng .open { background:rgba(21,101,192,.35); } #lean .rng .now { width:2px; background:#2b2b2b; top:-3px; bottom:-3px; }
-  #lean { width:300px; max-height:min(300px, 32vh); overflow:auto; }
+  #lean { width:300px; max-height:min(240px, 24vh); overflow:auto; }
+  .colpick { position:relative; } .colpick summary { cursor:pointer; list-style:none; padding:4px 8px; border:1px solid #d5d8dd; border-radius:3px; }
+  .colpick > div { position:absolute; right:0; top:calc(100% + 4px); background:#fff; border:1px solid #d5d8dd; border-radius:4px; padding:8px 12px; display:flex; flex-direction:column; gap:6px; z-index:8; box-shadow:0 4px 14px rgba(0,0,0,.12); white-space:nowrap; }
+  .cols { align-items:center; }
   #bnr { display:none; gap:8px; flex-wrap:wrap; } #bnr span { background:#fff4cc; color:#6b4f00; padding:3px 8px; border-radius:3px; font-size:12px; }
   #bnr span.danger { background:var(--down); color:#fff; } #bnr span.warn { background:#ffe1d6; color:#8a2b00; }
   #dock .ev { padding:3px 16px; border-bottom:1px dashed var(--line); font-size:12px; }
@@ -128,11 +135,12 @@
   <span class="muted" id="meta"></span>
   <span class="mode" id="mode">PRACTICE</span>
   <div class="cols">
+    <details class="colpick"><summary>Columns ▾</summary><div>
     <label><input type="checkbox" id="c-greeks"> Greeks</label>
     <label><input type="checkbox" id="c-iv" checked> IV</label>
     <label><input type="checkbox" id="c-oichg" checked> OI chg</label>
     <label><input type="checkbox" id="c-vol"> Volume</label>
-    <label><input type="checkbox" id="c-ba"> Bid / Ask</label>
+    <label><input type="checkbox" id="c-ba"> Bid / Ask</label></div></details>
     <select id="nstrikes" aria-label="Strikes">
       <option value="10">10 strikes</option><option value="15" selected>15 strikes</option><option value="25">25 strikes</option>
     </select>
@@ -631,6 +639,27 @@ function drawChart() {
 }
 $("cv").addEventListener("mousemove", ev => { chart.hover = ev.offsetX; drawChart(); });
 $("cv").addEventListener("mouseleave", () => { chart.hover = null; drawChart(); });
+// Breakout: the last two bars closed through a support/resistance level and stayed beyond it.
+// Held lean: the same CALL or PUT lean on each of the last 4 bars (an hour on 15-minute candles).
+function alertsFor(d, c, cls) {
+  const n = c.length, out = {breakout: null, held: null}; if (n < 6) return out;
+  const last = c[n - 1], before = c[n - 3], buf = Math.max(2, last * 0.0001);
+  const lv = levels(d, last);
+  const up = lv.filter(x => before <= x.v && last > x.v + buf).pop();
+  const dn = lv.filter(x => before >= x.v && last < x.v - buf)[0];
+  if (up && !dn) out.breakout = {side: "CE", why: `Broke above ${up.v.toFixed(0)} (${up.why}) in the last 2 bars`};
+  if (dn && !up) out.breakout = {side: "PE", why: `Broke below ${dn.v.toFixed(0)} (${dn.why}) in the last 2 bars`};
+  if (cls !== "mix") {
+    const e9 = ema(c, 9), e21 = ema(c, 21), open = d.bars[0].o, ch = state.chain || {};
+    const pcr = ch.pcr == null ? 0 : ch.pcr >= 1.2 ? 1 : ch.pcr <= 0.8 ? -1 : 0;
+    const K = 4, leanAt = i => { const sc = Math.sign(c[i] - e21[i]) + Math.sign(e9[i] - e21[i]) + Math.sign(c[i] - open) + pcr;
+      return sc >= 2 ? "CE" : sc <= -2 ? "PE" : "mix"; };
+    let k = 0; while (k < n && leanAt(n - 1 - k) === cls) k++;
+    if (k >= K) { const mins = k * (d.interval || 1);
+      out.held = `${cls === "CE" ? "CALL" : "PUT"} lean has held for ${k} bars (${mins >= 60 ? (mins / 60).toFixed(1).replace(/\.0$/, "") + " h" : mins + " min"})`; }
+  }
+  return out;
+}
 // A plain reading of trend and open interest. It is a hint, not a trade signal.
 function lean() {
   const d = chart.data, box = $("lean"); if (!d || d.bars.length < 5) return;
@@ -642,9 +671,17 @@ function lean() {
   sig.push([last > open ? 1 : -1, `${last > open ? "Up" : "Down"} ${Math.abs(last - open).toFixed(0)} pts from today's first bar`]);
   if (ch.pcr != null) sig.push([ch.pcr >= 1.2 ? 1 : ch.pcr <= 0.8 ? -1 : 0, `PCR ${ch.pcr}: ${ch.pcr >= 1.2 ? "more puts written (support)" : ch.pcr <= 0.8 ? "more calls written (pressure)" : "balanced"}`]);
   const score = sig.reduce((a, s) => a + s[0], 0);
-  const [cls, txt] = score >= 2 ? ["CE", "Leans CALL"] : score <= -2 ? ["PE", "Leans PUT"] : ["mix", "Mixed: no clear side"];
+  let [cls, txt] = score >= 2 ? ["CE", "Leans CALL"] : score <= -2 ? ["PE", "Leans PUT"] : ["mix", "Mixed: no clear side"];
+  // Blink only for something worth looking at: a breakout through a level, or a lean that has held for a while.
+  const sigs = alertsFor(d, c, cls);
+  let why = "";
+  if (sigs.breakout) { cls = sigs.breakout.side; txt = sigs.breakout.side === "CE" ? "BREAKOUT ▲ CALL" : "BREAKDOWN ▼ PUT"; why = sigs.breakout.why; }
+  else if (sigs.held) { txt = cls === "CE" ? "Strong CALL lean" : "Strong PUT lean"; why = sigs.held; }
+  const blink = !!(sigs.breakout || sigs.held);
+  document.title = (sigs.breakout ? (sigs.breakout.side === "CE" ? "▲ BREAKOUT · " : "▼ BREAKDOWN · ") : "") + "Option chain · NIFTY";
   box.innerHTML = "";
-  const big = document.createElement("div"); big.className = "big " + cls; big.textContent = txt; box.appendChild(big);
+  const big = document.createElement("div"); big.className = "big " + cls + (blink ? " blink" : ""); big.textContent = txt; box.appendChild(big);
+  if (why) { const w = document.createElement("div"); w.className = "why " + cls; w.textContent = why; box.appendChild(w); }
   const ul = document.createElement("ul");
   sig.forEach(([v, t]) => { const li = document.createElement("li"); const b = document.createElement("b");
     b.textContent = v > 0 ? "▲" : v < 0 ? "▼" : "•"; b.className = v > 0 ? "up" : v < 0 ? "down" : "muted";

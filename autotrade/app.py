@@ -26,10 +26,28 @@ ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "tailscale-user-login")
 
 
+def page_token(settings: Settings) -> str:
+    """Kept in the log folder so an open page keeps working after the app restarts."""
+    path = Path(settings.log_dir) / ".page_token"
+    try:
+        tok = path.read_text(encoding="utf-8").strip()
+        if len(tok) >= 32:
+            return tok
+    except OSError:
+        pass
+    tok = secrets.token_urlsafe(24)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(tok, encoding="utf-8")
+    except OSError:
+        pass
+    return tok
+
+
 class AppState:
     def __init__(self, settings: Settings, sim: bool):
         self.s, self.sim = settings, sim
-        self.token = secrets.token_urlsafe(24)  # per-run secret: only our own page can tap
+        self.token = page_token(settings)  # secret only our own page knows: other sites can't tap
         self.quotes = QuoteStore()
         self.engine: Engine | None = None
         self.kite = None
@@ -89,7 +107,8 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
 
     def check_token(request: Request):
         if not secrets.compare_digest(request.headers.get("x-autotrade-token", ""), st.token):
-            raise HTTPException(403, "bad token")
+            raise HTTPException(403, "This page is out of date (the app was restarted). "
+                                     "Reload the page and tap again.")
 
     if sim:
         today = now_ist().date()

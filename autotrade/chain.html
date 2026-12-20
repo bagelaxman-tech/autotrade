@@ -70,15 +70,15 @@
   .acts button { font:600 12px system-ui, sans-serif; border:0; border-radius:3px; min-width:24px; height:22px; color:#fff; cursor:pointer; padding:0 4px; }
   .acts button.B { background:var(--buy); } .acts button.S { background:var(--sell); }
   /* Price buttons open ABOVE B and BELOW S, so they never cover B or S and B/S never move. */
+  /* Small vertical price menu: B's opens to its left, S's to its right, so neither covers B or S. */
   .acts .grp { position:relative; display:flex; align-items:center; }
-  .acts .grp .pop { display:none; position:absolute; left:50%; transform:translateX(-50%); gap:2px; padding:3px;
-                    background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.22); border-radius:4px; z-index:5; white-space:nowrap; align-items:center; }
-  .acts .grp.B .pop { bottom:100%; } .acts .grp.S .pop { top:100%; }
-  .acts .grp.B.flip .pop { bottom:auto; top:100%; }   /* no room under the sticky headings: open below */
+  .acts .grp .pop { display:none; position:absolute; top:50%; transform:translateY(-50%); flex-direction:column; gap:2px; padding:3px;
+                    background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.22); border-radius:4px; z-index:5; }
+  .acts .grp.B .pop { right:100%; } .acts .grp.S .pop { left:100%; }
   .acts .grp:hover .pop { display:flex; }
-  .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; padding:0 6px; color:#fff; border-radius:3px; line-height:22px; }
+  .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; text-align:center; color:#fff; border-radius:3px; line-height:18px; }
   .acts .grp.B .pop .lbl { background:var(--buy); } .acts .grp.S .pop .lbl { background:var(--sell); }
-  .acts .grp .off { font-size:11px; min-width:28px; }
+  .acts .grp .off { font-size:11px; width:40px; height:20px; }
   .acts .grp .off.B { background:#e6efff; color:var(--buy); } .acts .grp .off.S { background:#fde9e7; color:var(--sell); }
   .held { display:inline-block; font-size:10px; font-weight:700; padding:0 4px; border-radius:3px; color:#fff; margin:0 4px; }
   .held.ce { background:var(--ce); } .held.pe { background:var(--pe); }
@@ -146,6 +146,16 @@
 <div id="flash"></div>
 <script>
 const TOKEN = "__TOKEN__";
+// If the app restarted with a new page key, reload so the next tap works (the refused tap placed nothing).
+const _fetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  const r = await _fetch(url, opts);
+  if (r.status === 403 && opts && opts.method === "POST") {
+    const j = await r.clone().json().catch(() => ({}));
+    if (String(j.detail || "").startsWith("This page is out of date")) setTimeout(() => location.reload(), 1500);
+  }
+  return r;
+};
 const $ = id => document.getElementById(id);
 // Column layout mirrors a standard broker option chain: calls read right-to-left toward the strike.
 const COLS = [
@@ -233,16 +243,22 @@ function buildRows(d) {
             return b;
           };
           const pop = document.createElement("span"); pop.className = "pop";
-          for (const o of [-10, -5, -1]) pop.appendChild(mk(String(o), o, "off " + a,
-            `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
-          const lbl = document.createElement("span"); lbl.className = "lbl"; lbl.textContent = act; pop.appendChild(lbl);
-          for (const o of [1, 5, 10]) pop.appendChild(mk("+" + o, o, "off " + a,
+          for (const o of [10, 5, 1]) pop.appendChild(mk("+" + o, o, "off " + a,
             `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
+          const lbl = document.createElement("span"); lbl.className = "lbl"; lbl.textContent = act; pop.appendChild(lbl);
+          for (const o of [-1, -5, -10]) pop.appendChild(mk(String(o), o, "off " + a,
+            `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
           grp.appendChild(mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`));
           grp.appendChild(pop);
-          if (a === "B") grp.addEventListener("mouseenter", () => {
-            const head = document.querySelector("thead").getBoundingClientRect().bottom;
-            grp.classList.toggle("flip", grp.getBoundingClientRect().top - 30 < head);
+          grp.addEventListener("mouseenter", () => {
+            // keep the menu clear of the sticky headings and the positions panel
+            pop.style.transform = "translateY(-50%)";
+            const r = pop.getBoundingClientRect();
+            const top = document.querySelector("thead").getBoundingClientRect().bottom + 2;
+            const bottom = $("dock").getBoundingClientRect().top - 2;
+            let dy = 0;
+            if (r.top < top) dy = top - r.top; else if (r.bottom > bottom) dy = bottom - r.bottom;
+            pop.style.transform = `translateY(calc(-50% + ${dy}px))`;
           });
           acts.appendChild(grp);
         }

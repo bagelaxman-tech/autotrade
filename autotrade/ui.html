@@ -97,6 +97,16 @@
 <div id="flash"></div>
 <script>
 const TOKEN = "__TOKEN__";
+// If the app restarted with a new page key, reload so the next tap works (the refused tap placed nothing).
+const _fetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  const r = await _fetch(url, opts);
+  if (r.status === 403 && opts && opts.method === "POST") {
+    const j = await r.clone().json().catch(() => ({}));
+    if (String(j.detail || "").startsWith("This page is out of date")) setTimeout(() => location.reload(), 1500);
+  }
+  return r;
+};
 const $ = id => document.getElementById(id);
 const rs = n => n == null ? "–" : "₹" + Number(n).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 let busy = false;

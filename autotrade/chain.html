@@ -32,7 +32,11 @@
   .sum b { font-size:15px; font-variant-numeric:tabular-nums; }
   .meter { width:140px; height:6px; background:#eceff2; border-radius:3px; position:relative; display:inline-block; vertical-align:middle; }
   .meter i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; }
-  .killb { margin-left:auto; font:600 12px system-ui, sans-serif; color:var(--down); background:#fff; border:1px solid var(--down); border-radius:3px; padding:6px 10px; cursor:pointer; }
+  .closeall { margin-left:auto; display:flex; gap:6px; }
+  .cab { font:600 12px system-ui, sans-serif; background:#fff; border:1px solid; border-radius:3px; padding:6px 10px; cursor:pointer; }
+  .cab.ce { color:var(--ce); border-color:var(--ce); } .cab.pe { color:var(--pe); border-color:var(--pe); }
+  .cab.all { color:#fff; background:var(--sell); border-color:var(--sell); }
+  .killb { font:600 12px system-ui, sans-serif; color:var(--down); background:#fff; border:1px solid var(--down); border-radius:3px; padding:6px 10px; cursor:pointer; }
   .alert { color:#fff; background:var(--down); padding:4px 10px; border-radius:3px; font-weight:600; }
   .alert.ok { background:var(--up); }
   body { padding-bottom:var(--dock, 40px); }
@@ -105,6 +109,11 @@
   <span><span class="k">Profit vs ₹<span id="s-plock"></span> lock</span><span class="meter"><i id="s-profbar" style="background:var(--up)"></i></span> <span id="s-prof"></span></span>
   <span><span class="k">Trades (won / lost)</span><b id="s-trades">–</b></span>
   <span id="s-alert"></span>
+  <span class="closeall">
+    <button class="cab ce" data-w="ce" title="Sell every open CALL position">Close all CALLs</button>
+    <button class="cab pe" data-w="pe" title="Sell every open PUT position">Close all PUTs</button>
+    <button class="cab all" data-w="all" title="Sell every open position; trading stays allowed">Close everything</button>
+  </span>
   <button class="killb" id="kill" title="Cancel open buys and exit every position">KILL SWITCH</button>
  </div>
 </div>
@@ -283,6 +292,16 @@ document.querySelectorAll("#dockh .tabs button").forEach(b => b.addEventListener
   $("dock").classList.remove("closed"); renderDock(); sizeDock();
 }));
 $("dockh").addEventListener("click", () => { $("dock").classList.toggle("closed"); sizeDock(); });
+document.querySelectorAll(".cab").forEach(b => b.addEventListener("click", async () => {
+  if (b.disabled) return;
+  b.disabled = true;                    // this button's own request is running
+  try {
+    const r = await fetch(`/api/close/${b.dataset.w}`, {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
+    const j = await r.json();
+    flash(j.ok ? `${b.textContent}: ${j.closing} sell order${j.closing > 1 ? "s" : ""} sent` : (j.error || j.detail), !j.ok);
+  } catch (e) { flash("Could not reach the app", true); }
+  finally { b.disabled = false; refresh(); refreshState(); }
+}));
 $("kill").addEventListener("click", async () => {
   const r = await fetch("/api/kill", {method: "POST", headers: {"X-Autotrade-Token": TOKEN}});
   flash(r.ok ? "Kill switch: cancelling buys and exiting everything" : "Kill switch failed", !r.ok); refreshState();

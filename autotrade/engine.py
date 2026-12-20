@@ -268,6 +268,26 @@ class Engine:
                                 f"({'profit' if pnl >= 0 else 'loss'} ₹{abs(pnl):,.2f})")
 
     # ---- kill switch and monitor -------------------------------------------
+    def close_all(self, option_type: str | None = None) -> dict:
+        """Exit every CALL, every PUT, or everything, and cancel matching unfilled buys.
+        Unlike the kill switch's loss limit, trading stays allowed afterwards."""
+        with self.lock:
+            what = {"CE": "CALLs", "PE": "PUTs", None: "positions"}[option_type]
+            self._log("close_all", option_type=option_type)
+            n = 0
+            for oid, o in list(self.broker.open_orders.items()):
+                if o.side == "BUY" and option_type in (None, o.contract.option_type):
+                    self.broker.cancel(oid)
+                    self._event("order", f"Cancelled unfilled buy {o.contract.label}")
+            for p in list(self.positions.values()):
+                if option_type in (None, p.contract.option_type):
+                    if self._forced_exit(p, f"close all {what}"):
+                        n += 1
+            if not n:
+                return self._refuse(f"No open {what} to close")
+            self._event("warn", f"Closing all {what}: {n} sell order{'s' if n > 1 else ''} sent")
+            return {"ok": True, "closing": n}
+
     def kill_switch(self) -> dict:
         with self.lock:
             self._log("kill_switch")

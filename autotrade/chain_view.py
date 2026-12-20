@@ -91,6 +91,16 @@ def register(app, st, check_token) -> None:
             feed.resubscribe(tokens)       # live Kite feed: stream the strikes on screen
         return {"logged_in": True, **data}
 
+    @app.post("/api/close/{which}")
+    def close_all(which: str, request: Request):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        opt = {"ce": "CE", "pe": "PE", "all": None}.get(which.lower(), "bad")
+        if opt == "bad":
+            raise HTTPException(404, "Use ce, pe or all")
+        return st.engine.close_all(opt)
+
     @app.post("/api/chain/tap/{action}/{token}/{opt}")
     def chain_tap(action: str, token: int, opt: str, request: Request):
         check_token(request)

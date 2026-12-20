@@ -373,3 +373,21 @@ def test_no_position_limit_by_default(tmp_path):
     clock["m"] += 1
     assert eng.tap_contract("BUY", c.token, "PE")["ok"]       # add to a held strike
     assert len(eng.positions) == 10 and eng.positions[c.token].qty == 130
+
+
+def test_close_all_by_type(tmp_path):
+    eng, q, chain = make(tmp_path)
+    clock = {"m": 0.0}
+    eng.mono = lambda: clock["m"]
+    toks = []
+    for k, opt in ((24000, "CE"), (24050, "CE"), (24000, "PE")):
+        c = chain._by_key[(TUE, k, opt)]
+        quote(q, c, 100.0); clock["m"] += 1
+        assert eng.tap_contract("BUY", c.token, opt)["ok"]
+    assert eng.close_all("CE") == {"ok": True, "closing": 2}
+    assert [p.contract.option_type for p in eng.positions.values()] == ["PE"]
+    assert not eng.close_all("CE")["ok"]
+    assert eng.close_all(None)["ok"] and not eng.positions
+    assert not eng.risk.halted                       # trading still allowed
+    clock["m"] += 1
+    assert eng.tap("BUY", "CE")["ok"]

@@ -40,8 +40,11 @@
   .alert { color:#fff; background:var(--down); padding:4px 10px; border-radius:3px; font-weight:600; }
   .alert.ok { background:var(--up); }
   body { padding-bottom:var(--dock, 40px); }
-  #dock { position:fixed; left:0; right:0; bottom:0; z-index:6; background:#fff; border-top:2px solid #d5d8dd; box-shadow:0 -4px 12px rgba(0,0,0,.06); }
-  #dock .dh { display:flex; gap:14px; align-items:center; padding:7px 16px; cursor:pointer; user-select:none; }
+  #dock { position:fixed; left:0; right:0; bottom:0; z-index:6; background:#fff; border-top:3px solid #344054; box-shadow:0 -6px 18px rgba(0,0,0,.14); }
+  #dock .dh { display:flex; gap:14px; align-items:center; padding:7px 16px; cursor:pointer; user-select:none; background:#f2f4f7; border-bottom:1px solid #d5d8dd; }
+  #dock .dtitle { font:700 12px system-ui, sans-serif; letter-spacing:.06em; color:#fff; background:#344054; padding:3px 9px; border-radius:3px; }
+  #dock .db table thead th { background:#f8f9fb; color:#555; font-weight:600; border-bottom:1px solid #d5d8dd; }
+  #dock .db table tbody tr:nth-child(even) td { background:#fbfcfd; }
   #dock .dh .tabs button { font:600 12px system-ui, sans-serif; background:none; border:0; padding:3px 8px; cursor:pointer; color:#666; border-radius:3px; }
   #dock .dh .tabs button.on { background:#eef4ff; color:var(--ce); }
   #dock .db { max-height:32vh; overflow:auto; border-top:1px solid var(--line); }
@@ -98,12 +101,18 @@
   #chartbox .leg i { display:inline-block; width:14px; height:2px; vertical-align:middle; margin:0 4px 0 10px; }
   #chartbox .cb { display:flex; gap:14px; padding:0 16px 10px; }
   #chartbox.closed .cb { display:none; }
-  #cv { flex:1; min-width:0; height:min(240px, 26vh); display:block; cursor:crosshair; }
+  #cv { flex:1; min-width:0; height:min(300px, 32vh); display:block; cursor:crosshair; }
   #lean { width:280px; flex:none; font-size:12px; border-left:1px solid var(--line); padding-left:14px; }
   #lean .big { font-size:16px; font-weight:700; padding:6px 10px; border-radius:4px; margin:2px 0 8px; display:inline-block; }
   #lean .big.CE { background:#e6efff; color:var(--ce); } #lean .big.PE { background:#fdeee6; color:var(--pe); } #lean .big.mix { background:#f1f2f4; color:#555; }
   #lean ul { list-style:none; padding:0; margin:0 0 8px; } #lean li { padding:2px 0; display:flex; gap:6px; }
   #lean li b { width:14px; text-align:center; }
+  #lean .sec { font-weight:700; margin:8px 0 3px; color:#555; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  #lean .kv { display:flex; justify-content:space-between; gap:8px; padding:1px 0; }
+  #lean .rng { position:relative; height:8px; background:#eef0f3; border-radius:4px; margin:6px 0 2px; }
+  #lean .rng i { position:absolute; top:0; bottom:0; border-radius:4px; }
+  #lean .rng .open { background:rgba(21,101,192,.35); } #lean .rng .now { width:2px; background:#2b2b2b; top:-3px; bottom:-3px; }
+  #lean { width:300px; max-height:min(300px, 32vh); overflow:auto; }
   #bnr { display:none; gap:8px; flex-wrap:wrap; } #bnr span { background:#fff4cc; color:#6b4f00; padding:3px 8px; border-radius:3px; font-size:12px; }
   #bnr span.danger { background:var(--down); color:#fff; } #bnr span.warn { background:#ffe1d6; color:#8a2b00; }
   #dock .ev { padding:3px 16px; border-bottom:1px dashed var(--line); font-size:12px; }
@@ -150,8 +159,8 @@
 <div id="chartbox">
   <div class="ch">
     <b>NIFTY 50</b> <span id="c-last"></span>
-    <span class="iv" id="c-iv"><button data-m="1" class="on">1m</button> <button data-m="3">3m</button> <button data-m="5">5m</button> <button data-m="15">15m</button></span>
-    <span class="leg muted"><i style="background:#f59e0b"></i>EMA 9<i style="background:#7c3aed"></i>EMA 21<i style="background:#9aa0a6;height:0;border-top:1px dashed #9aa0a6"></i>Prev close<i style="background:var(--ce);height:0;border-top:1px dotted var(--ce)"></i>Support / ceiling (OI)</span>
+    <span class="iv" id="c-iv"><button data-m="15" class="on">15m</button> <button data-m="5">5m</button> <button data-m="3">3m</button> <button data-m="1">1m</button></span>
+    <span class="leg muted"><i style="background:#f59e0b"></i>EMA 9<i style="background:#7c3aed"></i>EMA 21<i style="background:rgba(46,157,91,.35);height:8px"></i>Support<i style="background:rgba(217,68,58,.35);height:8px"></i>Resistance</span>
     <span class="muted" id="c-note"></span>
     <span class="muted" style="margin-left:auto;cursor:pointer" id="c-tog">Hide chart ▴</span>
   </div>
@@ -169,6 +178,7 @@
 </table>
 <div id="dock">
   <div class="dh" id="dockh">
+    <span class="dtitle">MY TRADES</span>
     <span class="tabs"><button data-t="pos" class="on">Positions (<span id="n-pos">0</span>)</button><button data-t="trades">Closed today (<span id="n-tr">0</span>)</button><button data-t="orders">Open orders (<span id="n-ord">0</span>)</button><button data-t="log">Activity</button></span>
     <span class="muted" id="dock-tot"></span>
     <span class="muted" style="margin-left:auto" id="dock-tog">Hide ▾</span>
@@ -505,10 +515,10 @@ async function refreshState() {
 }
 
 // ---- Nifty 50 chart and a simple call/put lean ----------------------------------
-const chart = {m: Number(localStorage.getItem("chartMin") || 1), data: null, hover: null};
+const chart = {m: Number(localStorage.getItem("chartMin15") || 15), data: null, hover: null};
 document.querySelectorAll("#c-iv button").forEach(b => {
   b.classList.toggle("on", Number(b.dataset.m) === chart.m);
-  b.addEventListener("click", () => { chart.m = Number(b.dataset.m); localStorage.setItem("chartMin", chart.m);
+  b.addEventListener("click", () => { chart.m = Number(b.dataset.m); localStorage.setItem("chartMin15", chart.m);
     document.querySelectorAll("#c-iv button").forEach(x => x.classList.toggle("on", x === b)); loadChart(); });
 });
 function setChartOpen(open) {
@@ -524,6 +534,24 @@ async function loadChart() {
   $("c-note").textContent = d.sim ? "practice prices; bars before the app started are made up" : "";
   drawChart(); lean();
 }
+// Support and resistance candidates: option OI walls, pivots and the previous day's high / low / close.
+function levels(d, last) {
+  const out = [], ch = state.chain || {}, add = (v, why) => { if (v != null && isFinite(v)) out.push({v: Number(v), why}); };
+  add(ch.support, "most put OI"); add(ch.resistance, "most call OI");
+  if (d.prev_day) { add(d.prev_day.h, "prev day high"); add(d.prev_day.l, "prev day low"); add(d.prev_day.c, "prev close"); }
+  else add(d.prev_close, "prev close");
+  if (d.pivots) for (const k of ["S2", "S1", "P", "R1", "R2"]) add(d.pivots[k], k === "P" ? "pivot" : "pivot " + k);
+  // merge levels within about 15 points of each other; a level backed by two reasons is stronger
+  out.sort((a, b) => a.v - b.v);
+  const merged = [];
+  out.forEach(x => { const m = merged[merged.length - 1];
+    if (m && Math.abs(m.v - x.v) <= Math.max(10, last * 0.0006)) { m.why += " + " + x.why; m.n++; } else merged.push({...x, n: 1}); });
+  return merged;
+}
+function nearest(lv, last) {
+  const S = lv.filter(x => x.v < last - 2).pop() || null, R = lv.find(x => x.v > last + 2) || null;
+  return {S, R};
+}
 function drawChart() {
   const cv = $("cv"), d = chart.data; if (!d || $("chartbox").classList.contains("closed")) return;
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
@@ -532,13 +560,14 @@ function drawChart() {
   const all = d.bars; if (!all.length) { g.fillStyle = "#8a8f98"; g.font = "12px system-ui"; g.fillText("Waiting for Nifty prices…", 10, 20); return; }
   const closes = all.map(b => b.c), e9 = ema(closes, 9), e21 = ema(closes, 21);
   const R = 58, B = 18, plotW = W - R;                         // right axis, bottom axis
-  const cw = Math.max(5, Math.min(14, Math.floor((plotW - 4) / all.length)));   // px per bar: wider when there are few
+  const cw = Math.max(5, Math.min(30, Math.floor((plotW - 4) / all.length)));   // px per bar: wider when there are few
   const n = Math.min(all.length, Math.floor((plotW - 4) / cw)), off = all.length - n;
   const bars = all.slice(off);
   let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
-  const extra = [d.prev_close, state.chain && state.chain.support, state.chain && state.chain.resistance];
+  const last0 = bars[bars.length - 1].c, lv = levels(d, last0), near = nearest(lv, last0);
+  [near.S, near.R].forEach(x => { if (x) { lo = Math.min(lo, x.v); hi = Math.max(hi, x.v); } });   // always show the nearest two
   const span0 = Math.max(hi - lo, 10);
-  extra.forEach(v => { if (v != null && v > lo - span0 * 0.6 && v < hi + span0 * 0.6) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  lv.forEach(x => { if (x.v > lo - span0 * 0.3 && x.v < hi + span0 * 0.3) { lo = Math.min(lo, x.v); hi = Math.max(hi, x.v); } });
   const pad = (hi - lo) * 0.06 || 5; lo -= pad; hi += pad;
   const x0 = plotW - n * cw - 4;                               // newest bar sits next to the price axis
   const y = v => 6 + (hi - v) / (hi - lo) * (H - B - 12), x = i => x0 + i * cw + cw / 2;
@@ -558,9 +587,25 @@ function drawChart() {
   const level = (v, color, dash, label) => { if (v == null || v < lo || v > hi) return;
     g.save(); g.strokeStyle = color; g.setLineDash(dash); g.beginPath(); g.moveTo(0, y(v)); g.lineTo(plotW, y(v)); g.stroke(); g.restore();
     g.fillStyle = color; g.textBaseline = "bottom"; g.fillText(label, 4, y(v) - 1); };
-  level(d.prev_close, "#9aa0a6", [5, 4], `Prev close ${d.prev_close?.toFixed(0)}`);
-  if (state.chain) { level(state.chain.resistance, "#c2410c", [2, 3], `Ceiling (most call OI) ${state.chain.resistance}`);
-                     level(state.chain.support, "#1565c0", [2, 3], `Floor (most put OI) ${state.chain.support}`); }
+  // support (below the price) and resistance (above): the nearest of each as a shaded band, the rest as thin lines
+  const band = (x, isS) => { const h = 10;
+    g.fillStyle = isS ? "rgba(46,157,91,.16)" : "rgba(217,68,58,.16)"; g.fillRect(0, y(x.v) - h / 2, plotW, h);
+    g.strokeStyle = isS ? "#2e9d5b" : "#d9443a"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, y(x.v)); g.lineTo(plotW, y(x.v)); g.stroke(); g.lineWidth = 1;
+    g.font = "bold 11px system-ui"; const t = `${isS ? "SUPPORT" : "RESISTANCE"} ${x.v.toFixed(0)} · ${x.why}`;
+    const tw = g.measureText(t).width + 10; g.fillStyle = isS ? "#2e9d5b" : "#d9443a";
+    g.fillRect(4, y(x.v) + (isS ? 4 : -20), tw, 16); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(t, 9, y(x.v) + (isS ? 12 : -12));
+    g.font = "11px system-ui"; };
+  const used = [], labels = [];   // labels are drawn last, on top of candles and EMAs
+  lv.forEach(x => { if (x === near.S || x === near.R || x.v < lo || x.v > hi) return;
+    const isS = x.v < last0; g.save(); g.strokeStyle = isS ? "rgba(46,157,91,.7)" : "rgba(217,68,58,.7)"; g.setLineDash([4, 4]);
+    g.beginPath(); g.moveTo(0, y(x.v)); g.lineTo(plotW, y(x.v)); g.stroke(); g.restore();
+    if (used.every(u => Math.abs(u - y(x.v)) > 12)) { used.push(y(x.v)); g.fillStyle = isS ? "#2e9d5b" : "#d9443a"; g.textBaseline = "bottom";
+      labels.push(() => { const t = `${x.why} ${x.v.toFixed(0)}`; g.font = "11px system-ui"; g.textBaseline = "bottom";
+        const tw = g.measureText(t).width;
+        g.fillStyle = "rgba(255,255,255,.88)"; g.fillRect(plotW - tw - 9, y(x.v) - 14, tw + 6, 13);
+        g.fillStyle = isS ? "#2e9d5b" : "#d9443a"; g.fillText(t, plotW - tw - 6, y(x.v) - 1); }); } });
+  if (near.S) labels.push(() => band(near.S, true));
+  if (near.R) labels.push(() => band(near.R, false));
   // candles
   bars.forEach((b, i) => { const up = b.c >= b.o; g.strokeStyle = g.fillStyle = up ? "#2e9d5b" : "#d9443a";
     g.beginPath(); g.moveTo(x(i), y(b.h)); g.lineTo(x(i), y(b.l)); g.stroke();
@@ -569,6 +614,7 @@ function drawChart() {
   const line = (arr, color) => { g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
     arr.slice(off).forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))); g.stroke(); g.lineWidth = 1; };
   line(e9, "#f59e0b"); line(e21, "#7c3aed");
+  labels.forEach(f => f());
   // last price tag
   const last = bars[bars.length - 1].c; g.fillStyle = "#1565c0"; g.fillRect(plotW + 1, y(last) - 8, R - 2, 16);
   g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(last.toFixed(2), plotW + 5, y(last));
@@ -604,11 +650,32 @@ function lean() {
     b.textContent = v > 0 ? "▲" : v < 0 ? "▼" : "•"; b.className = v > 0 ? "up" : v < 0 ? "down" : "muted";
     li.appendChild(b); li.appendChild(document.createTextNode(t)); ul.appendChild(li); });
   box.appendChild(ul);
-  if (ch.support || ch.resistance) { const p = document.createElement("div");
-    p.textContent = `Floor ${ch.support ?? "–"} (${ch.support ? (last - ch.support).toFixed(0) + " pts below" : ""}) · Ceiling ${ch.resistance ?? "–"} (${ch.resistance ? (ch.resistance - last).toFixed(0) + " pts above" : ""})`;
-    box.appendChild(p); }
+  const lv = levels(d, last), near = nearest(lv, last);
+  const row = (label, val, cls, title) => { const r = document.createElement("div"); r.className = "kv";
+    const a = document.createElement("span"); a.textContent = label; const b = document.createElement("b"); b.textContent = val;
+    if (cls) b.className = cls; if (title) r.title = title; r.append(a, b); box.appendChild(r); return r; };
+  const head = t => { const h = document.createElement("div"); h.className = "sec"; h.textContent = t; box.appendChild(h); };
+  head("Support and resistance");
+  row("Resistance", near.R ? `${near.R.v.toFixed(0)}  (+${(near.R.v - last).toFixed(0)})` : "none above", "down", near.R ? near.R.why : "");
+  row("Support", near.S ? `${near.S.v.toFixed(0)}  (−${(last - near.S.v).toFixed(0)})` : "none below", "up", near.S ? near.S.why : "");
+  const hiD = Math.max(...d.bars.map(b => b.h)), loD = Math.min(...d.bars.map(b => b.l));
+  row("Today's high / low", `${hiD.toFixed(0)} / ${loD.toFixed(0)}`);
+  // open = high / open = low: a common opening read on Nifty
+  const tol = Math.max(3, open * 0.0003);
+  if (Math.abs(hiD - open) <= tol) row("Open = High", "sellers in charge since the open", "down");
+  else if (Math.abs(open - loD) <= tol) row("Open = Low", "buyers in charge since the open", "up");
+  if (d.ranges) {
+    head(`Next open, likely range (ATM IV ${d.atm_iv}%)`);
+    row("Gap-down / gap-up zone", `${d.ranges.open_low.toFixed(0)} – ${d.ranges.open_high.toFixed(0)}`, null,
+        "Half of one day's expected move from at-the-money IV. A rough guide; check GIFT Nifty before the open.");
+    row("Full-day move (68%)", `±${d.ranges.day_move.toFixed(0)}  (${d.ranges.day_low.toFixed(0)} – ${d.ranges.day_high.toFixed(0)})`);
+    const bar = document.createElement("div"); bar.className = "rng";
+    const span = d.ranges.day_high - d.ranges.day_low, pos = v => ((v - d.ranges.day_low) / span * 100).toFixed(1) + "%";
+    bar.innerHTML = `<i class="day"></i><i class="open" style="left:${pos(d.ranges.open_low)};right:calc(100% - ${pos(d.ranges.open_high)})"></i><i class="now" style="left:${pos(last)}"></i>`;
+    box.appendChild(bar);
+  }
   const n = document.createElement("div"); n.className = "muted"; n.style.marginTop = "6px";
-  n.textContent = "A quick read of trend and OI on this chart's timeframe. Not a trade signal."; box.appendChild(n);
+  n.textContent = "Levels and lean come from price, pivots and option OI. A guide, not a trade signal."; box.appendChild(n);
 }
 setInterval(loadChart, 2000); loadChart();
 window.addEventListener("resize", drawChart);

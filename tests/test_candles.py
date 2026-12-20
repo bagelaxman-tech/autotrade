@@ -46,3 +46,20 @@ def test_nifty_api_in_practice_mode(tmp_path):
     assert d["sim"] and d["spot"] and d["prev_close"] and len(d["bars"]) >= 25
     ch = c.get("/api/chain").json()
     assert ch["support"] and ch["resistance"]
+
+
+def test_pivots_and_expected_ranges():
+    from autotrade.candles import expected_ranges, pivots
+    assert pivots(24100, 23900, 24000) == {"P": 24000.0, "R1": 24100.0, "S1": 23900.0, "R2": 24200.0, "S2": 23800.0}
+    r = expected_ranges(24000, 0.13)
+    assert 190 < r["day_move"] < 200 and r["open_low"] < 24000 < r["open_high"]
+    assert abs((r["open_high"] - r["open_low"]) - r["day_move"]) < 0.2   # gap zone is half the day move each side
+
+
+def test_nifty_api_levels(tmp_path):
+    app, c = client(tmp_path)
+    d = c.get("/api/nifty").json()
+    assert d["interval"] == 15 and d["pivots"]["S1"] < d["pivots"]["P"] < d["pivots"]["R1"]
+    assert d["prev_day"]["l"] <= d["prev_day"]["c"] <= d["prev_day"]["h"]
+    assert abs(d["prev_day"]["c"] - d["prev_close"]) < 0.01
+    assert 5 < d["atm_iv"] < 40 and d["ranges"]["day_low"] < d["spot"] < d["ranges"]["day_high"]

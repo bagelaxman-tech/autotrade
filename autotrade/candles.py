@@ -86,3 +86,27 @@ def sim_backfill(now: datetime, spot: float, prev_close: float, minutes: int = 1
         wick = abs(rng.gauss(0, sig * 0.5))
         bars.append((t, o, max(o, c) + wick * rng.random(), min(o, c) - wick * rng.random(), c))
     return bars
+
+
+def pivots(h: float, l: float, c: float) -> dict:
+    """Classic floor-trader pivots from the previous session's high, low and close."""
+    p = (h + l + c) / 3
+    return {"P": round(p, 2), "R1": round(2 * p - l, 2), "S1": round(2 * p - h, 2),
+            "R2": round(p + (h - l), 2), "S2": round(p - (h - l), 2)}
+
+
+def expected_ranges(spot: float, iv: float) -> dict:
+    """1-standard-deviation moves implied by at-the-money IV (about 68% of days land inside).
+    Nifty's overnight gap is usually well under its full-day move; we use half the daily move as a rough guide."""
+    day = spot * iv / math.sqrt(252)
+    gap = day * 0.5
+    return {"day_move": round(day, 1), "day_low": round(spot - day, 1), "day_high": round(spot + day, 1),
+            "open_move": round(gap, 1), "open_low": round(spot - gap, 1), "open_high": round(spot + gap, 1)}
+
+
+def sim_prev_day(prev_close: float, rng: random.Random | None = None) -> dict:
+    """A made-up previous session for practice mode."""
+    rng = rng or random.Random()
+    span = prev_close * rng.uniform(0.006, 0.013)
+    lo = prev_close - span * rng.uniform(0.2, 0.8)
+    return {"h": round(lo + span, 2), "l": round(lo, 2), "c": round(prev_close, 2)}

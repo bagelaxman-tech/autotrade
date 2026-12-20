@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from .candles import expected_ranges, pivots
 from .greeks import greeks, implied_vol, years_to_expiry
 
 PAGE = (Path(__file__).parent / "chain.html").read_text(encoding="utf-8")
@@ -34,6 +35,28 @@ def _side(engine, c, spot: float, t: float) -> dict:
         **{k: (round(v, 4) if v is not None else None) for k, v in g.items()},
     })
     return out
+
+
+def atm_iv(engine) -> float | None:
+    """Average implied volatility of the at-the-money call and put of the nearest expiry."""
+    spot = engine.spot()
+    if spot is None:
+        return None
+    exp = engine.expiry()
+    t = years_to_expiry(engine.clock(), exp, engine.cal.is_trading_day)
+    ivs = []
+    for opt in ("CE", "PE"):
+        try:
+            c = engine.chain.atm(exp, spot, opt)
+        except ValueError:
+            continue
+        q = engine.quotes.get(c.token)
+        if q:
+            mid = (q.bid + q.ask) / 2 if q.bid and q.ask else q.ltp
+            v = implied_vol(mid, spot, c.strike, t, opt)
+            if v:
+                ivs.append(v)
+    return sum(ivs) / len(ivs) if ivs else None
 
 
 def build_chain(engine, expiry: date | None = None, strikes_each_side: int = 15) -> dict:
@@ -96,11 +119,19 @@ def register(app, st, check_token) -> None:
         return {"logged_in": True, **data}
 
     @app.get("/api/nifty")
-    def nifty(interval: int = 1):
+    def nifty(interval: int = 15):
         idx = st.quotes.get(st.s.index_token)
-        return {"interval": max(1, min(interval, 15)), "bars": st.candles.bars(max(1, min(interval, 15))),
-                "spot": idx.ltp if idx else None, "prev_close": idx.close if idx else None,
-                "sim": bool(getattr(st, "sim", False))}
+        m = max(1, min(interval, 15))
+        out = {"interval": m, "bars": st.candles.bars(m),
+               "spot": idx.ltp if idx else None, "prev_close": idx.close if idx else None,
+               "sim": bool(getattr(st, "sim", False)), "prev_day": st.prev_day}
+        if st.prev_day:
+            out["pivots"] = pivots(st.prev_day["h"], st.prev_day["l"], st.prev_day["c"])
+        iv = atm_iv(st.engine) if st.engine is not None else None
+        if iv and idx:
+            out["atm_iv"] = round(iv * 100, 2)
+            out["ranges"] = expected_ranges(idx.ltp, iv)
+        return out
 
     @app.post("/api/close/{which}")
     def close_all(which: str, request: Request):

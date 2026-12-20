@@ -6,6 +6,7 @@ import logging
 import secrets
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -14,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from . import phone_api
 
 from .broker import DryRunBroker
-from .candles import Candles, sim_backfill
+from .candles import Candles, sim_backfill, sim_prev_day
 from .market_calendar import now_ist
 from .config import Settings, load_credentials, load_settings
 from .engine import Engine
@@ -56,6 +57,7 @@ class AppState:
         self.user = None
         self.creds = load_credentials()
         self.candles = Candles()          # Nifty 50 chart on the option chain page
+        self.prev_day: dict | None = None  # previous session's high / low / close, for pivots
 
     def start_engine(self, rows: list[dict], slippage=None) -> None:
         chain = OptionChain(rows, self.s.underlying)
@@ -90,6 +92,15 @@ def _load_history(st: AppState) -> None:
         st.candles.backfill([(r["date"].timestamp(), r["open"], r["high"], r["low"], r["close"]) for r in rows])
     except Exception as e:  # the chart then starts from the first live tick
         log.info("Nifty history not loaded (%s); the chart starts from now", e)
+    try:  # previous session's high / low / close for pivots
+        now = now_ist()
+        days = st.kite.historical_data(st.s.index_token, now - timedelta(days=10), now, "day")
+        prev = [d for d in days if d["date"].date() < now.date()]
+        if prev:
+            d = prev[-1]
+            st.prev_day = {"h": d["high"], "l": d["low"], "c": d["close"]}
+    except Exception as e:
+        log.info("Previous day's high/low not loaded (%s); pivots hidden", e)
 
 
 def create_app(settings: Settings, sim: bool = False) -> FastAPI:
@@ -141,7 +152,9 @@ def create_app(settings: Settings, sim: bool = False) -> FastAPI:
         st.feed = LiveSim(mkt)
         st.feed.start()
         q = st.quotes.get(settings.index_token)
-        st.candles.backfill(sim_backfill(now_ist(), q.ltp, q.close or q.ltp))  # made-up earlier bars
+        prev_close = getattr(mkt, "prev_spot", None) or q.close or q.ltp
+        st.candles.backfill(sim_backfill(now_ist(), q.ltp, prev_close, minutes=375))  # made-up earlier bars
+        st.prev_day = sim_prev_day(prev_close)
         st.start_engine(rows, slippage=slippage_model(random.Random(), mkt))
         st.user = "Simulated prices (no Kite login)"
 

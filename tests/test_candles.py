@@ -63,3 +63,22 @@ def test_nifty_api_levels(tmp_path):
     assert d["prev_day"]["l"] <= d["prev_day"]["c"] <= d["prev_day"]["h"]
     assert abs(d["prev_day"]["c"] - d["prev_close"]) < 0.01
     assert 5 < d["atm_iv"] < 40 and d["ranges"]["day_low"] < d["spot"] < d["ranges"]["day_high"]
+
+
+def test_live_chart_falls_back_to_yahoo_without_the_kite_history_add_on(monkeypatch):
+    from types import SimpleNamespace
+    from autotrade import app as appmod, replay
+    from autotrade.config import Settings
+    now = datetime(2026, 12, 21, 10, 55, tzinfo=IST)
+    monkeypatch.setattr(appmod, "now_ist", lambda: now)
+    t0 = datetime(2026, 12, 21, 9, 15, tzinfo=IST).timestamp()
+    bars = [(t0 + 60 * i, 25600 + i, 25602 + i, 25599 + i, 25601 + i) for i in range(101)]   # to 10:55 (partial)
+    monkeypatch.setattr(replay, "fetch_yahoo", lambda d: {"bars": bars, "prev_day": {"h": 25700, "l": 25500, "c": 25650}})
+
+    class NoAddOn:
+        def historical_data(self, *a, **k):
+            raise Exception("Insufficient permission for that call.")
+    st = SimpleNamespace(kite=NoAddOn(), s=Settings(), candles=Candles(), prev_day=None)
+    appmod._load_history(st)
+    assert len(st.candles.bars(1)) == 100 and st.prev_day["c"] == 25650
+    assert len(st.candles.bars(15)) == 7

@@ -91,23 +91,39 @@ class AppState:
 
 
 def _load_history(st: AppState) -> None:
-    """Today's earlier Nifty minutes for the chart. Needs Kite's historical data add-on; skipped without it."""
+    """Today's earlier Nifty minutes and the previous day's high/low/close for the chart and the
+    CALL/PUT suggestion. Kite's historical data needs its paid add-on; without it, Yahoo is used."""
+    now = now_ist()
+    got_bars = got_prev = False
     try:
-        now = now_ist()
         rows = st.kite.historical_data(st.s.index_token, now.replace(hour=9, minute=15, second=0, microsecond=0),
                                        now, "minute")
         st.candles.backfill([(r["date"].timestamp(), r["open"], r["high"], r["low"], r["close"]) for r in rows])
-    except Exception as e:  # the chart then starts from the first live tick
-        log.info("Nifty history not loaded (%s); the chart starts from now", e)
-    try:  # previous session's high / low / close for pivots
-        now = now_ist()
+        got_bars = bool(rows)
+    except Exception as e:
+        log.info("Kite history not available (%s); trying Yahoo", e)
+    try:
         days = st.kite.historical_data(st.s.index_token, now - timedelta(days=10), now, "day")
         prev = [d for d in days if d["date"].date() < now.date()]
         if prev:
             d = prev[-1]
             st.prev_day = {"h": d["high"], "l": d["low"], "c": d["close"]}
+            got_prev = True
     except Exception as e:
-        log.info("Previous day's high/low not loaded (%s); pivots hidden", e)
+        log.info("Kite previous day not available (%s); trying Yahoo", e)
+    if got_bars and got_prev:
+        return
+    try:
+        from .replay import fetch_yahoo
+        y = fetch_yahoo(now.date())
+        if not got_bars:
+            done = [b for b in y["bars"] if b[0] + 60 <= now.timestamp()]   # completed minutes only
+            st.candles.backfill([tuple(b) for b in done])
+            log.info("Loaded %d Nifty minutes from Yahoo for the chart", len(done))
+        if not got_prev and y.get("prev_day"):
+            st.prev_day = y["prev_day"]
+    except BaseException as e:   # fetch_yahoo raises SystemExit when there is nothing; never stop the app
+        log.info("Nifty history not loaded from Yahoo either (%s); the chart starts from now", e)
 
 
 def create_app(settings: Settings, sim: bool = False, replay: dict | None = None,

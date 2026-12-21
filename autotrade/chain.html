@@ -928,7 +928,14 @@ function alertsFor(d, c, cls) {
 }
 // A plain reading of trend and open interest. It is a hint, not a trade signal.
 function lean() {
-  const d = chart.data, box = $("lean"); if (!d || d.bars.length < 5) return;
+  const d = chart.data, box = $("lean"); if (!d) return;
+  if (d.bars.length < 5) {
+    box.innerHTML = "";
+    const w = document.createElement("div"); w.className = "muted";
+    w.textContent = d.bars.length ? `Needs 5 bars to suggest CALL or PUT; there are ${d.bars.length} at ${d.interval}m. Tap 1m or 3m to see it now.`
+      : "Waiting for prices…";
+    box.appendChild(w); return;
+  }
   const c = d.bars.map(b => b.c), last = c[c.length - 1], e9 = ema(c, 9).pop(), e21 = ema(c, 21).pop();
   const open = d.bars[0].o, ch = state.chain || {};
   const sig = [];

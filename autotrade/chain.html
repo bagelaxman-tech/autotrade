@@ -554,7 +554,7 @@ document.querySelectorAll("#dockh .tabs button").forEach(b => b.addEventListener
   $("dock").classList.remove("closed"); renderDock(); sizeDock();
 }));
 $("dockh").addEventListener("click", () => { $("dock").classList.toggle("closed"); sizeDock(); });
-document.querySelectorAll(".cab").forEach(b => b.addEventListener("click", async () => {
+document.querySelectorAll(".closeall .cab").forEach(b => b.addEventListener("click", async () => {
   if (b.disabled) return;
   b.disabled = true;                    // this button's own request is running
   try {
@@ -736,8 +736,9 @@ async function switchMode(mode, confirm) {
   else flash(j.error || j.detail || "Not switched", true);
   refreshState();
 }
-$("mb-go").addEventListener("click", () => switchMode("live", $("mb-in").value.trim()));
-$("mb-in").addEventListener("keydown", e => { if (e.key === "Enter") switchMode("live", $("mb-in").value.trim()); });
+// "live" typed in small letters counts too: it is still a deliberate word, not a slip.
+$("mb-go").addEventListener("click", () => switchMode("live", $("mb-in").value.trim().toUpperCase()));
+$("mb-in").addEventListener("keydown", e => { if (e.key === "Enter") switchMode("live", $("mb-in").value.trim().toUpperCase()); });
 $("mb-back").addEventListener("click", () => switchMode("practice"));
 async function refreshState() {
   let s; try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }

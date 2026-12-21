@@ -82,7 +82,7 @@
                     background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.22); border-radius:4px; z-index:5; }
   .acts .grp.B .pop { right:100%; } .acts .grp.S .pop { left:100%; }
   .acts .grp:hover .pop { display:flex; }
-  .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; text-align:center; color:#fff; border-radius:3px; height:20px; width:40px; min-width:0; padding:0; }
+  .acts .grp .pop .lbl { font:700 10px system-ui, sans-serif; text-align:center; color:#fff; border-radius:3px; height:20px; width:auto; min-width:40px; min-width:0; padding:0; }
   .acts .grp.B .pop .lbl { background:var(--buy); } .acts .grp.S .pop .lbl { background:var(--sell); }
   .acts .grp .off { font-size:11px; width:40px; height:20px; }
   .acts .grp .off.B { background:#e6efff; color:var(--buy); } .acts .grp .off.S { background:#fde9e7; color:var(--sell); }
@@ -377,7 +377,11 @@ function setMaxLots(n, size) {
   sel.innerHTML = ""; for (let i = 1; i <= n; i++) { const o = document.createElement("option"); o.value = i; o.textContent = i; sel.appendChild(o); }
   sel.value = want; lotsChanged();
 }
+function capLotButtons() {
+  document.querySelectorAll(".pop button[data-lots]").forEach(b => { b.style.display = +b.dataset.lots > (maxLots || 1) ? "none" : ""; });
+}
 function lotsChanged() {
+  capLotButtons();
   localStorage.setItem("lots", LOTS()); $("lots").title = `${LOTS()} lot = ${LOTS() * lotSize} qty per tap`;
   document.querySelectorAll(".grp.open .pop").forEach(p => p._lots && p._lots());
 }
@@ -392,7 +396,7 @@ function sheetLots(pop, act, name) {
     dn.addEventListener("click", ev => { ev.stopPropagation(); stepLots(-1); });
     up.addEventListener("click", ev => { ev.stopPropagation(); stepLots(1); });
     row.append("Lots ", dn, v, up); pop.insertBefore(row, pop.children[1]);
-    const pc = document.createElement("span"); pc.className = "pc"; pc.textContent = "Limit price, ₹ above / below the last price (not lots)";
+    const pc = document.createElement("span"); pc.className = "pc"; pc.textContent = "Or tap a number: that many lots, at once";
     pop.insertBefore(pc, row.nextSibling);
   }
   pop._lots = () => {
@@ -438,18 +442,20 @@ function buildRows(d) {
         for (const a of ["B", "S"]) {
           const act = a === "B" ? "BUY" : "SELL", name = `${r.strike} ${opt === "CE" ? "CALL" : "PUT"}`;
           const grp = document.createElement("span"); grp.className = "grp " + a;
-          const mk = (label, off, cls, title) => {
+          const mk = (label, off, cls, title, lots) => {
             const b = document.createElement("button"); b.className = cls; b.textContent = label; b.title = title;
-            b.addEventListener("click", ev => { ev.stopPropagation(); closeMenus(); tap(act, r[opt].token, opt, off); });
+            if (lots) b.dataset.lots = lots;
+            b.addEventListener("click", ev => { ev.stopPropagation(); closeMenus(); tap(act, r[opt].token, opt, off, lots); });
             return b;
           };
           const pop = document.createElement("span"); pop.className = "pop";
           const ttl = document.createElement("span"); ttl.className = "ttl"; ttl.textContent = `${act} ${name}`; pop.appendChild(ttl);
-          for (const o of [10, 5, 1]) pop.appendChild(mk("+" + o, o, "off " + a,
-            `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${o} point${o === 1 ? "" : "s"} above the last price` + (act === "SELL" ? " (waits)" : "")));
+          // Quick buttons are NUMBER OF LOTS, sent at once at the offer (buy) / bid (sell).
+          const lotBtn = n => mk(String(n), null, "off " + a,
+            `${act === "BUY" ? "Buy" : "Sell"} ${n} lot${n === 1 ? "" : "s"} (${n * lotSize} qty) of ${name} now`, n);
+          for (const n of [10, 5, 3]) pop.appendChild(lotBtn(n));
           pop.appendChild(mk(act, null, "lbl", `${act === "BUY" ? "Buy" : "Sell"} ${name} now at the ${act === "BUY" ? "offer" : "bid"} (same as ${a})`));
-          for (const o of [-1, -5, -10]) pop.appendChild(mk(String(o), o, "off " + a,
-            `${act === "BUY" ? "Buy" : "Sell"} ${name} with a limit ${-o} point${o === -1 ? "" : "s"} below the last price` + (act === "BUY" ? " (waits)" : "")));
+          for (const n of [2, 1]) pop.appendChild(lotBtn(n));
           const main = mk(a, null, a, `${act === "BUY" ? "Buy" : "Sell"} ${name} at the ${act === "BUY" ? "offer" : "bid"}`);
           if (TOUCH) {   // phones have no hover: the first tap opens the price sheet, the sheet's BUY/SELL sends
             const fresh = main.cloneNode(true);
@@ -459,6 +465,7 @@ function buildRows(d) {
           } else grp.appendChild(main);
           grp.appendChild(pop);
           grp.addEventListener("mouseenter", () => {
+            const lb = pop.querySelector(".lbl"); lb.textContent = `${act} ×${LOTS()}`; lb.title = `${act === "BUY" ? "Buy" : "Sell"} ${LOTS()} lot (${LOTS() * lotSize} qty) at the ${act === "BUY" ? "offer" : "bid"}`;
             // keep the menu clear of the sticky headings and the positions panel
             pop.style.transform = "translateY(-50%)";
             const r = pop.getBoundingClientRect();
@@ -534,7 +541,7 @@ async function refresh() {
   $("meta").textContent = `${d.days_left} trading day${d.days_left === 1 ? "" : "s"} to expiry · PCR ${d.pcr ?? "–"} · lot ${d.lot_size}`;
   setMaxLots(d.max_lots || 1, d.lot_size);
   const keyset = d.expiry + ":" + d.rows.map(r => r.strike).join(",");
-  if (keyset !== state.keyset) { buildRows(d); state.keyset = keyset; }
+  if (keyset !== state.keyset) { buildRows(d); state.keyset = keyset; capLotButtons(); }
   fill(d);
 }
 // ---- positions dock and day summary -------------------------------------------

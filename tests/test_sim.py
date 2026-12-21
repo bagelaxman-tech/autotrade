@@ -23,8 +23,8 @@ def test_minutes_to_expiry():
 def test_kill_switch_and_profit_lock_scenarios(tmp_path):
     by = {sc.name: sc for sc in named_scenarios()}
     kill = run_day(by["Falling market, ₹10k kill switch"], tmp_path)
-    assert kill["kill_switch"] and -10_500 < kill["realized"] <= -10_000
+    assert kill["kill_switch"] and -10_500 < kill["net"] <= -10_000   # the limit counts charges too
     lock = run_day(by["Big trend day, ₹20k profit lock"], tmp_path)
-    assert lock["profit_locked"] and lock["realized"] >= 20_000
+    assert lock["profit_locked"] and lock["net"] >= 20_000
     exp = run_day(by["Expiry day, decay and 3 PM cut-off"], tmp_path)
     assert any("Expiry day" in k for k in exp["refusals"])

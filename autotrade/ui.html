@@ -97,6 +97,16 @@
 <div id="flash"></div>
 <script>
 const TOKEN = "__TOKEN__";
+// If the app restarted with a new page key, reload so the next tap works (the refused tap placed nothing).
+const _fetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  const r = await _fetch(url, opts);
+  if (r.status === 403 && opts && opts.method === "POST") {
+    const j = await r.clone().json().catch(() => ({}));
+    if (String(j.detail || "").startsWith("This page is out of date")) setTimeout(() => location.reload(), 1500);
+  }
+  return r;
+};
 const $ = id => document.getElementById(id);
 const rs = n => n == null ? "–" : "₹" + Number(n).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 let busy = false;
@@ -157,7 +167,7 @@ async function refresh() {
   $("spot").textContent = s.spot == null ? "–" : s.spot.toFixed(2) + (s.price_age > 2 ? ` (${s.price_age}s old)` : "");
   $("expiry").textContent = s.expiry ? `Expiry ${s.expiry}, ${s.days_left} trading day${s.days_left === 1 ? "" : "s"} left` : "Expiry –";
   $("lots").textContent = `${s.lots_per_tap} × ${s.lot_size}`;
-  const total = s.realized + s.unrealized;
+  const total = s.net_realized + s.unrealized;   // after estimated charges, same as the chain page
   $("pnl").textContent = rs(total); $("pnl").className = total >= 0 ? "pos" : "neg";
   for (const o of ["CE", "PE"]) {
     const a = s.atm[o], l = o.toLowerCase();

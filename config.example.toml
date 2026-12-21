@@ -3,11 +3,12 @@
 dry_run = true                # practice mode: orders are logged, never sent
 
 lots_per_tap = 1              # lots of 65 per tap
-max_lots_per_order = 1
-max_open_positions = 2
+max_lots_per_order = 10       # the lots picker on the screen goes up to this
+# max_open_positions = 2      # no limit unless set
 
 limit_offset_ticks = 1        # buy at offer + 1 tick, sell at bid - 1 tick
 price_band_pct = 3.0          # refuse a limit more than 3% from last price
+price_band_min_ticks = 3      # but always allow 3 ticks (₹0.15) on cheap options
 stale_price_seconds = 2.0
 
 capital = 400000
@@ -20,12 +21,19 @@ auto_squareoff_loss = 320000  # last-resort backstop
 profit_lock = 20000           # once this profit is booked and nothing is open,
 profit_lock_mode = "day"      # no new entries today ("day" total or one "trade")
 
-# Stop-loss and target in option premium points (or use *_pct instead).
+# Automatic exits, as a percent of your entry price. Points (stop_loss_points /
+# target_points) win if you set them instead. Each can also be changed per trade on screen.
+stop_loss_pct = 10           # sell at a 10% loss
+target_pct = 20              # sell at a 20% gain
+trail_start_pct = 10         # trailing stop starts once you are up 10%...
+trail_pct = 10               # ...and follows the best price, 10% below it
+# Old point-based exits (uncomment to use instead of the percents):
 # 1 point on 1 lot = ₹65. Comment out to turn off.
-stop_loss_points = 15         # ₹975 per lot
-target_points = 30            # ₹1,950 per lot
+# stop_loss_points = 15       # ₹975 per lot
+# target_points = 30          # ₹1,950 per lot
 
 expiry_day_cutoff = "15:00"
+expiry_exit_time = "15:15"   # sell positions expiring today at this time (NRML carry-forward)
 
 # NSE trading holidays. Add next year's list when NSE publishes it.
 holidays = ["2026-12-25"]
@@ -35,3 +43,5 @@ holidays = ["2026-12-25"]
 # Android app: host name(s) your HTTPS proxy serves this app under.
 # Also set AUTOTRADE_PHONE_TOKEN in .env. See docs/ANDROID.md.
 # phone_hosts = ["autotrade.your-tailnet.ts.net"]
+# Open the full screens from your phone over Tailscale (your Tailscale login e-mail):
+# phone_ui_users = ["you@gmail.com"]

@@ -88,7 +88,8 @@ and writes `sim-out/results.json`. Latest results:
 - Live prices less than 2 seconds old.
 - Limit price = offer + 1 tick (buy) or bid − 1 tick (sell), refused if more
   than 3% from the last price.
-- Max 1 lot (65 units) per order, max 2 open positions.
+- Max 1 lot (65 units) per order. No limit on how many positions you open
+  (set `max_open_positions` to add one).
 - Max 2 orders a second, and a double-tap guard.
 - Trading not stopped for the day by the loss limit.
 
@@ -104,9 +105,14 @@ The day's loss counts booked losses plus open positions marked at the bid.
 - Profit lock: once ₹20,000 profit is booked for the day and every position
   is closed, new entries are blocked for the rest of the day. Open positions
   are never closed early because of it.
-- Each entry gets a 15-point stop-loss (₹975 per lot) and a 30-point target
-  (₹1,950 per lot). Change or turn off with `stop_loss_points` and
-  `target_points` (or the `_pct` versions).
+- Each entry gets a stop-loss at a 10% loss, a target at a 20% gain, and a trailing
+  stop that starts once the trade is up 10% and follows the best price 10% below it.
+  Change them per trade in the positions panel, or for all trades with
+  `stop_loss_pct`, `target_pct`, `trail_start_pct` and `trail_pct` (or the old
+  `stop_loss_points` / `target_points`).
+- The screen counts executed (chargeable) orders and estimates Zerodha's charges
+  (₹20 per order, 0.15% STT on sells, exchange, SEBI, stamp duty, GST). Day P&L,
+  the ₹10,000 loss limit and the ₹20,000 profit lock all count P&L after charges.
 
 Every tap, order, fill and refusal is written to `logs/YYYY-MM-DD.jsonl`,
 including the exact `kite.place_order` parameters.
@@ -132,3 +138,62 @@ pytest
 
 [kite-scalp](https://github.com/anoopg1/scalper) was read as a reference only.
 It has no license, so no code was copied from it.
+
+
+## Real orders (LIVE)
+
+The app always starts in practice. To send real orders:
+
+1. Your Kite Connect app must list this computer's internet IP under allowed IPs
+   (SEBI rule). Home IPs can change; if Kite says "No IPs configured", update it.
+2. Run `python -m autotrade` (no `--sim`), log in with Kite, open the option chain.
+3. Close everything, click the **PRACTICE** badge, type `LIVE` and press **Go live**.
+   The badge turns red and blinks; every tap is now a real LIMIT order (1 lot).
+4. Positions already open in Kite are picked up so the exits and limits apply to them.
+   Kite's rejections (IP, margin, market closed, expired login) are shown in plain words.
+5. **Back to practice** (only when flat) or restarting the app turns LIVE off.
+   Live and practice keep separate day totals; the ₹10k kill switch and ₹20k lock apply to LIVE.
+
+## On your phone
+
+The chain page works on a phone: only OI and LTP per side, B and S always
+visible, and tapping B or S opens a price sheet (+10 … -10 and BUY/SELL now).
+
+The app listens on this computer only. To open it from your phone privately:
+
+1. Install Tailscale on the laptop and the phone, signed in to the same account.
+2. On the laptop: `tailscale serve --bg 8765` (Serve, not Funnel: Funnel is public).
+3. In config.toml: `phone_hosts = ["<laptop-name>.<tailnet>.ts.net"]` and
+   `phone_ui_users = ["<your Tailscale login e-mail>"]`, then restart the app.
+4. On the phone open `https://<laptop-name>.<tailnet>.ts.net/chain`.
+
+Log in with Kite on the laptop (Kite's redirect goes to 127.0.0.1). The laptop
+must stay on and awake while you trade from the phone.
+
+## Replay a past day (weekend practice)
+
+Plays back a real trading day as if the market opens when the app starts. Practice orders only.
+
+```
+python -m autotrade.replay fetch 2026-12-18                # real Nifty minutes from Yahoo, no login (kept ~7 days)
+python -m autotrade --replay 2026-12-18                    # opens at 09:15 of that day, real time
+python -m autotrade --replay 2026-12-18 --speed 5 --start 11:00   # 5x faster, from 11:00
+```
+
+Nifty follows that day's real one-minute candles. Option prices are modelled from the real Nifty
+move (IV from that day's India VIX). With `--source kite` (needs Kite's historical data add-on and
+a Kite login; stop the app on port 8765 first) the real option prices are used too.
+A purple REPLAY badge shows the replayed time. Replay logs go to `logs/replay/run/` and every
+start is a fresh day.
+
+## Open it from your phone on Wi-Fi or Tailscale (no Tailscale Serve)
+
+1. Add a PIN of 6 or more characters to `.env` on the laptop: `AUTOTRADE_PIN=482913` (pick your own).
+2. Start with `python -m autotrade --host 0.0.0.0 --remote lan` (add `--config ...` / `--replay ...` as usual).
+   Use `--remote tailscale` to allow only your Tailscale devices (100.x addresses), not the home Wi-Fi.
+3. Windows asks once whether Python may accept connections: allow **Private networks** only.
+4. On the phone open `http://<laptop IP>:8765/chain` (the app prints the address), enter the PIN.
+
+Public internet addresses are always refused. Five wrong PINs lock that device out for 5 minutes.
+Log in with Kite on the laptop itself. The app still starts in practice mode.
+The same settings can go in config.toml: `host = "0.0.0.0"`, `remote_access = "lan"`.

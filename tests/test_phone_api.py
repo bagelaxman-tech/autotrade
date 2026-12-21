@@ -72,3 +72,12 @@ def test_short_token_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOTRADE_PHONE_TOKEN", "short")
     with pytest.raises(SystemExit):
         create_app(Settings(log_dir=str(tmp_path)), sim=True)
+
+
+def test_phone_browser_gets_full_screens_only_for_listed_tailscale_user(tmp_path):
+    app = create_app(Settings(log_dir=str(tmp_path), phone_hosts=[PHONE], phone_ui_users=["me@example.com"]), sim=True)
+    c = phone(app)
+    assert c.get("/chain").status_code == 403                                           # no identity
+    assert c.get("/chain", headers={"Tailscale-User-Login": "someone@else.com"}).status_code == 403
+    r = c.get("/chain", headers={"Tailscale-User-Login": "Me@Example.com"})
+    assert r.status_code == 200 and "CALLS" in r.text

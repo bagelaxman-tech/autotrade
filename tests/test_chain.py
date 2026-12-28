@@ -16,6 +16,7 @@ def test_implied_vol_round_trip_and_greeks():
 
 def client(tmp_path):
     app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
+    app.state.st.engine.broker.slippage = None   # random slippage can leave a buy waiting, which isn't tested here
     time.sleep(1.2)   # let the simulated market tick (OI change, volume)
     return app, TestClient(app, base_url="http://127.0.0.1")
 

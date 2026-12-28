@@ -11,6 +11,8 @@ Rules tested (1 lot = 65):
     A "add":    buy 1 more lot of the other (losing) leg, every time.
     B "credit": buy nothing extra; the booked profit lowers the other leg's break-even.
   15:15  sell everything.
+A third version, "rebuy" (--rebuy LOTS): same strike all day, sell a leg at +5, buy that leg back once
+its price is 5 below where it was sold, never add to the other leg.
 Guarded: at most 2 adds per leg; if the pair is down 2,000 rupees after charges, sell it all, wait
   15 minutes and start again; the third stop ends the day.
 
@@ -61,10 +63,12 @@ def charges(buy, value):
     return 20 + exch + sebi + tax + (20 + exch + sebi) * 0.18
 
 
-def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1):
+def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1, lots=1, day_stop=None, loops=None):
     """days_left: whole sessions after today until expiry (0 = expiry day). One result per path."""
+    unit = LOT * lots
     rng = np.random.default_rng(seed)
     n = s.shape[1]
+    sold = np.full((2, n), -np.inf)                          # "rebuy": price each leg was last sold at
     k, q, avg = np.zeros((2, n)), np.zeros((2, n)), np.zeros((2, n))
     credit, tgt, adds = np.zeros((2, n)), np.full((2, n), 5.0), np.zeros((2, n))
     cash, fees, slipcost = np.zeros(n), np.zeros(n), np.zeros(n)
@@ -73,11 +77,11 @@ def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1):
     stops, resume, base, worst = np.zeros(n), np.full(n, START), np.zeros(n), np.zeros(n)
 
     def trade(m, side, lots, px, mid, buy):
-        val = px * lots * LOT
+        val = px * lots * unit
         fee = charges(buy, val) if costs else np.zeros(n)
         cash[m] += ((-val if buy else val) - fee)[m]
         fees[m] += fee[m]
-        slipcost[m] += ((px - mid if buy else mid - px) * lots * LOT)[m]
+        slipcost[m] += ((px - mid if buy else mid - px) * lots * unit)[m]
         orders[m] += 1
 
     def half(mid):
@@ -123,7 +127,7 @@ def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1):
         bids = [np.maximum(0, mids[x] - half(mids[x])) for x in (0, 1)]
         for side in (0, 1):
             other = 1 - side
-            goal = avg[side] + tgt[side] - credit[side] / np.maximum(q[side] * LOT, 1)
+            goal = avg[side] + tgt[side] - credit[side] / np.maximum(q[side] * unit, 1)
             hit = active & (q[side] > 0) & (bids[side] >= goal) & (i < STOP)
             if not hit.any():
                 continue
@@ -132,8 +136,11 @@ def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1):
             trade(hit, side, q[side], bids[side], mids[side], False)
             wins[hit] += 1
             # Profit is counted against the other leg once; a leg that used up its credit passes none on.
-            surplus = np.where(credit[side] > 0, 0, (bids[side] - avg[side]) * q[side] * LOT)
+            surplus = np.where(credit[side] > 0, 0, (bids[side] - avg[side]) * q[side] * unit)
             q[side][hit] = credit[side][hit] = adds[side][hit] = 0
+            if mode == "rebuy":
+                sold[side][hit] = bids[side][hit]
+                continue
             tgt[side][hit] = 6.0
             tgt[other][hit] = 6.0
             if mode == "credit":
@@ -147,10 +154,14 @@ def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1):
             buy(hit, side, 1, spot, t)
             mids[side] = price(spot, np.maximum(k[side], 1), t, iv, side)
             bids[side] = np.maximum(0, mids[side] - half(mids[side]))
-        cap = (avg * q).sum(0) * LOT
+        if mode == "rebuy" and i < STOP:
+            for side in (0, 1):
+                back = active & (q[side] == 0) & (mids[side] + half(mids[side]) <= sold[side] - 5)
+                buy(back, side, 1, spot, t)
+        cap = (avg * q).sum(0) * unit
         np.maximum(max_cap, cap, out=max_cap)
         np.maximum(max_lots, q.max(0), out=max_lots)
-        value = cash + (bids[0] * q[0] + bids[1] * q[1]) * LOT
+        value = cash + (bids[0] * q[0] + bids[1] * q[1]) * unit
         np.minimum(worst, value, out=worst)
         if guarded:
             st = active & (value - base <= -2000)
@@ -158,6 +169,14 @@ def run(s, days_left, iv, mode, guarded, strike="atm", costs=True, seed=1):
                 close_all(st, mids)
                 stops[st] += 1
                 resume[st] = i + 15 * 60 // STEP_S
+        if loops:
+            st = active & (wins >= loops)
+            close_all(st, mids)
+            stops[st] = 3
+        if day_stop:
+            st = active & (value <= -day_stop)
+            close_all(st, mids)
+            stops[st] = 3                                    # done for the day
         if i == STOP:
             close_all(active.copy(), mids)
     return {"net": cash, "charges": fees, "gap": slipcost, "wins": wins, "orders": orders,
@@ -180,17 +199,30 @@ def summary(r, m):
             "lots_max": r["max_lots"][m].max(), "stops": r["stops"][m].mean()}
 
 
-def real_paths(files):
-    """Real one-minute candles, walked open, low/high, close inside each minute."""
+def fill(bars, steps, rng, tries=400):
+    """Random movement inside each candle, keeping its open, high, low and close as closely as possible.
+
+    Straight lines between those four prices would remove the small swings this strategy trades on.
+    """
     out = []
+    u = np.linspace(0, 1, steps + 1)
+    for o, h, l, c in bars:
+        w = np.cumsum(rng.standard_normal((tries, steps)), 1) / np.sqrt(steps)
+        w = np.hstack([np.zeros((tries, 1)), w])
+        size = (h - l) / 1.6 * np.exp(rng.uniform(-.7, .5, (tries, 1)))
+        w = o + (c - o) * u + size * (w - u * w[:, -1:])
+        best = np.argmin((w.max(1) - h) ** 2 + (w.min(1) - l) ** 2)
+        out.append(np.clip(w[best, :-1], l, h))
+    return np.concatenate(out + [[bars[-1][3]]])
+
+
+def real_paths(files, seed=5):
+    """Real one- or five-minute candles with random movement filled in inside each one."""
+    rng, out = np.random.default_rng(seed), []
     for f in files:
-        bars = json.load(open(f))["bars"]
-        pts = []
-        for b in bars[:375]:
-            o, h, l, c = b[1:5]
-            pts += [o, l, h, c] if c >= o else [o, h, l, c]
-        x = np.linspace(0, len(pts) - 1, SESSION + 1)
-        out.append(np.interp(x, np.arange(len(pts)), pts))
+        bars = [b[1:5] for b in json.load(open(f))["bars"]][:375]
+        path = fill(bars, SESSION // (375 if len(bars) > 75 else 75), rng)
+        out.append(np.interp(np.linspace(0, len(path) - 1, SESSION + 1), np.arange(len(path)), path))
     return np.array(out).T
 
 
@@ -209,13 +241,21 @@ def main():
     a.add_argument("--real", nargs="+")
     a.add_argument("--seed", type=int, default=7)
     a.add_argument("--out")
+    a.add_argument("--rebuy", type=int, nargs="+", metavar="LOTS", help="test the buy-back version at these sizes")
+    a.add_argument("--loops", type=int, help="with --rebuy: after this many +5 sells, sell the rest and stop")
+    a.add_argument("--day-stop", type=float, help="with --rebuy: sell all and stop at this loss for the day")
     o = a.parse_args()
     s = real_paths(o.real) if o.real else paths(o.days, np.random.default_rng(o.seed), o.iv, o.rv)
     types = day_types(s)
     res = {}
-    for e, left in EXPIRIES.items():
-        for v, (mode, g) in VERSIONS.items():
-            r = run(s, left, o.iv, mode, g, o.strike, not o.no_costs)
+    expiries, versions = EXPIRIES, {v: (m, g, 1) for v, (m, g) in VERSIONS.items()}
+    if o.rebuy:
+        expiries = {"expiry day": 0, "day before expiry": 1}
+        versions = {f"{x} lots": ("rebuy", False, x) for x in o.rebuy}
+    for e, left in expiries.items():
+        for v, (mode, g, lots) in versions.items():
+            r = run(s, left, o.iv, mode, g, o.strike, not o.no_costs, lots=lots, day_stop=o.day_stop,
+                    loops=o.loops)
             res[f"{e} | {v}"] = {ty: summary(r, m) for ty, m in types.items() if m.any()}
             for ty, z in res[f"{e} | {v}"].items():
                 print(f"{e:22}{v:10}{ty:9} n={z['days']:5} avg={z['avg']:8.0f}±{z['se']:.0f} med={z['median']:7.0f} "

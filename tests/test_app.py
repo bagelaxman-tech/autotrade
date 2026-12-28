@@ -5,7 +5,7 @@ from autotrade.config import Settings
 
 
 def client(tmp_path):
-    app = create_app(Settings(log_dir=str(tmp_path)), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
     return app, TestClient(app, base_url="http://127.0.0.1")
 
 
@@ -24,6 +24,6 @@ def test_tap_needs_page_token(tmp_path):
 
 
 def test_rejects_other_hosts(tmp_path):
-    app = create_app(Settings(log_dir=str(tmp_path)), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
     c = TestClient(app, base_url="http://evil.example")
     assert c.get("/api/state").status_code == 403

@@ -16,8 +16,13 @@ from .instruments import Contract, ContractTypeMismatch, OptionChain, verify_typ
 from .market import QuoteStore
 from .pricing import PriceRejected, limit_price, offset_limit, round_to_tick
 from .risk import Refused, RiskManager
+from .range_rule import RangeRule
+from .rules import TradeRules, market_state
 
 FORCED = ("auto-sell", "kill switch")
+ACCOUNT_EVERY_S = 3.0        # LIVE: how often the Kite positions are read
+ACCOUNT_FRESH_S = 30.0       # older than this, fall back to the app's own numbers
+FILL_SETTLE_S = 5.0          # after one of our fills, give Kite's positions time to catch up
 
 
 @dataclass
@@ -43,6 +48,15 @@ class Engine:
         self.wall, self.mono = wall, mono  # injectable so simulations can run faster than real time
         self.cal = MarketCalendar(settings)
         self.risk = RiskManager(settings, self.cal)
+        self.rules = TradeRules(settings)
+        self.range = RangeRule(self)
+        self.candles = None            # Nifty one-minute bars (candles.Candles), for the sideways rule
+        self._account: list[dict] | None = None     # LIVE: every position in the Kite account today
+        self._account_at = -1e9
+        self._account_try = -1e9
+        self._mismatch: dict[int, int] = {}         # token -> different quantity seen in Kite last time
+        self._last_fill: dict[int, float] = {}
+        self._must_exit: dict[int, str] = {}        # positions being closed by a limit or button, until gone
         self.positions: dict[int, Position] = {}
         self.realized = 0.0
         self.charges = 0.0             # estimated brokerage, taxes and fees on executed orders today
@@ -50,6 +64,7 @@ class Engine:
         self.trades: list[dict] = []   # every closing sell today, for the summary
         self.best_trade = 0.0          # biggest profit from one closed position today
         self._trade_pnl: dict[int, float] = {}
+        self._trade_net: dict[int, float] = {}      # same, after charges
         self.profit_locked: str | None = None
         self.events: list[dict] = []
         self.lock = threading.RLock()
@@ -71,7 +86,9 @@ class Engine:
         return {"realized": round(self.realized, 2), "charges": round(self.charges, 2),
                 "orders_executed": self.orders_executed, "trades": self.trades, "best_trade": self.best_trade,
                 "profit_locked": self.profit_locked, "warned": sorted(self.risk.warned),
-                "entries_blocked_reason": self.risk.entries_blocked_reason, "halted": self.risk.halted}
+                "entries_blocked_reason": self.risk.entries_blocked_reason, "halted": self.risk.halted,
+                "backstop_hit": self.risk._backstop_hit, "past_at_start": self.risk.past_at_start,
+                "rules": self.rules.snapshot()}
 
     def _save_day(self) -> None:
         snap = self._day_snapshot()
@@ -96,6 +113,9 @@ class Engine:
         self.risk.warned = set(d.get("warned", []))
         self.risk.entries_blocked_reason = d.get("entries_blocked_reason")
         self.risk.halted = bool(d.get("halted", False))
+        self.risk._backstop_hit = bool(d.get("backstop_hit", False))
+        self.risk.past_at_start = bool(d.get("past_at_start", False))
+        self.rules.load(d.get("rules"))
         self._last_snap = d
         self._event("info", f"Restored today's totals after a restart: booked ₹{self.realized:,.2f}, "
                             f"{len(self.trades)} closed trade{'s' if len(self.trades) != 1 else ''}")
@@ -142,7 +162,181 @@ class Engine:
         return total
 
     def day_loss(self) -> float:
+        acct = self.account_pnl()
+        if acct is not None:                    # the whole Kite account, including trades made in Kite itself
+            return max(0.0, -(acct - self.charges))
         return max(0.0, -(self.net_realized() + self.unrealized()))
+
+    # ---- the Kite account (LIVE) ----------------------------------------------
+    def account_pnl(self) -> float | None:
+        """Today's P&L on every F&O position in Kite, before charges, brought up to date with live prices."""
+        if self._account is None or self.mono() - self._account_at > ACCOUNT_FRESH_S:
+            return None
+        total = 0.0
+        for r in self._account:
+            if r.get("exchange") != "NFO":
+                continue
+            m2m = r.get("m2m")
+            total += float((r.get("pnl") if m2m is None else m2m) or 0)
+            qty, last = int(r.get("quantity") or 0), r.get("last_price")
+            m = self.mark(int(r.get("instrument_token") or 0)) if qty and last else None
+            if m is not None:
+                total += (m - float(last)) * qty * float(r.get("multiplier") or 1)
+        return total
+
+    def _kite_row(self, token: int) -> dict | None:
+        """The row the app's own orders act on: same contract and same product (NRML/MIS)."""
+        for r in self._account or []:
+            if (r.get("exchange") == "NFO" and int(r.get("instrument_token") or 0) == token
+                    and r.get("product", self.s.product) == self.s.product):
+                return r
+        return None
+
+    def _kite_qty(self, token: int) -> int:
+        r = self._kite_row(token)
+        return max(0, int(r.get("quantity") or 0)) if r else 0
+
+    def _read_account(self) -> bool:
+        self._account_try = self.mono()
+        rows = self.broker.account_rows()
+        if rows is None:
+            return False
+        self._account, self._account_at = rows, self.mono()
+        return True
+
+    def _settling(self, token: int) -> bool:
+        """Our own order is working or just filled, so Kite's quantity and ours may differ for a moment."""
+        return (self.broker.working(token)
+                or self.mono() - self._last_fill.get(token, -1e9) < FILL_SETTLE_S)
+
+    def _sync_account(self) -> None:
+        """LIVE: follow what is really held in Kite. Positions opened there get the app's exits; positions
+        closed there are dropped, so the app never tries to sell something that is already gone."""
+        if not (self.broker.live and self.s.watch_kite) or self.mono() - self._account_try < ACCOUNT_EVERY_S:
+            return
+        if not self._read_account():
+            return
+        tokens = set(self.positions) | {int(r.get("instrument_token") or 0) for r in self._account
+                                        if r.get("exchange") == "NFO" and int(r.get("quantity") or 0) > 0}
+        seen = {}
+        for tok in tokens:
+            held, p = self._kite_qty(tok), self.positions.get(tok)
+            if held == (p.qty if p else 0) or self._settling(tok):
+                continue
+            if self._mismatch.get(tok) != held:     # act only when two reads in a row agree
+                seen[tok] = held
+                continue
+            if p is None:
+                before = set(self.positions)
+                self.adopt_positions([self._kite_row(tok)])
+                if set(self.positions) - before:
+                    self.rules.on_opened()
+            elif held < p.qty:
+                self._closed_in_kite(p, held)
+            else:
+                extra = held - p.qty
+                p.qty = held
+                p.avg_price = float(self._kite_row(tok).get("average_price") or p.avg_price)
+                p.stop, p.target = self._exit_levels(p.avg_price)
+                p.best, p.trailing = max(p.avg_price, self.mark(tok) or 0), False
+                self._event("info", f"{extra // p.contract.lot_size} more lot {p.contract.label} bought in Kite. "
+                                    f"Now {held // p.contract.lot_size} lot at ₹{p.avg_price:.2f}; exits updated")
+        self._mismatch = seen
+
+    def _closed_in_kite(self, p: Position, held: int) -> None:
+        """Some or all of this position was sold outside the app. The price is Kite's average for the day."""
+        gone = p.qty - held
+        px = float((self._kite_row(p.contract.token) or {}).get("day_sell_price") or 0) \
+            or self.mark(p.contract.token) or p.avg_price
+        self._event("warn", f"{gone // p.contract.lot_size} lot {p.contract.label} was closed in Kite, not by this "
+                            f"app (about ₹{px:.2f}). The app has stopped managing it.")
+        self._book_sale(p, gone, px, 0.0, "closed in Kite")
+
+    def _confirmed_qty(self, p: Position) -> int:
+        """How much of this position can really be sold. LIVE asks Kite just before every sell, because selling
+        what is no longer held would open a short position. If Kite can't be read, the exit still goes out."""
+        tok = p.contract.token
+        if not self.broker.live or not self.s.watch_kite \
+                or self.mono() - self._last_fill.get(tok, -1e9) < FILL_SETTLE_S:
+            return p.qty
+        if not self._read_account():
+            return p.qty
+        held = self._kite_qty(tok)
+        if held < p.qty and not self.broker.working(tok):
+            self._closed_in_kite(p, held)
+        return min(held, p.qty)
+
+    def go_live(self, rows: list[dict]) -> None:
+        """First read of the Kite account when LIVE is switched on."""
+        with self.lock:
+            if self.s.watch_kite:
+                self._account, self._account_at = rows, self.mono()
+            self.adopt_positions(rows)
+            msg = self.risk.start_past_limit(self.day_loss())
+            if msg:
+                self._event("danger", msg)
+            self._save_day()
+
+    def _traded_in_kite(self) -> int:
+        return sum(1 for r in self._account or [] if r.get("exchange") == "NFO" and r.get("day_buy_quantity"))
+
+    # ---- rules for new buys -----------------------------------------------------
+    def market(self) -> dict:
+        if self.candles is None or self.s.sideways_rule == "off":
+            return {"state": "off" if self.s.sideways_rule == "off" else "unknown"}
+        return market_state(self.candles.bars(1), self.spot(), self.s.sideways_window_min, self.s.sideways_threshold)
+
+    def _planned_loss(self, c: Contract, qty: int, price: float) -> tuple[float, float]:
+        """(loss on this contract if its stop is hit, today's loss if every open stop is hit), with this buy added.
+        Without a stop the whole premium counts."""
+        parts = [(qty, price)] + [(o.qty, o.limit) for o in self.broker.open_orders.values()
+                                  if o.side == "BUY" and o.contract.token == c.token]
+        p = self.positions.get(c.token)
+        new_qty, new_cost = sum(q for q, _ in parts), sum(q * x for q, x in parts)
+        tot, cost = new_qty + (p.qty if p else 0), new_cost + (p.qty * p.avg_price if p else 0)
+        stop = self._exit_levels(cost / tot)[0] or 0.0
+        trade = cost - stop * tot
+        now_worth = new_cost + (p.qty * (self.mark(c.token) or p.avg_price) if p else 0)
+        day = self.day_loss() + max(0.0, now_worth - stop * tot)
+        for q in self.positions.values():
+            if q.contract.token != c.token:
+                day += max(0.0, ((self.mark(q.contract.token) or q.avg_price) - (q.stop or 0.0)) * q.qty)
+        for o in self.broker.open_orders.values():
+            if o.side == "BUY" and o.contract.token != c.token:
+                day += (o.limit - (self._exit_levels(o.limit)[0] or 0.0)) * o.qty
+        return trade, day
+
+    def _check_rules(self, c: Contract, qty: int, price: float, ignore_sideways: bool = False) -> None:
+        reason = self.rules.stopped_today(self._traded_in_kite())
+        if reason:
+            raise Refused(reason)
+        self.rules.check_break(self.clock())
+        m = self.market()
+        if m["state"] == "sideways" and self.s.sideways_rule == "block" and not ignore_sideways:
+            raise Refused(f"Nifty is moving sideways between {m['low']:,.0f} and {m['high']:,.0f}. New buys open "
+                          "again when it breaks out or starts trending (sideways_rule).")
+        self._check_size(c, qty // c.lot_size, price)
+
+    def _open_buy(self, token: int) -> bool:
+        return any(o.side == "BUY" and o.contract.token == token for o in self.broker.open_orders.values())
+
+    def _check_size(self, c: Contract, lots: int, price: float) -> None:
+        """Refuse a buy whose planned loss is over the per-trade limit or what is left of the daily one."""
+        def problem(n: int) -> str | None:
+            trade, day = self._planned_loss(c, n * c.lot_size, price)
+            if self.s.max_loss_per_trade and trade > self.s.max_loss_per_trade:
+                return (f"would lose about ₹{trade:,.0f} at the stop-loss, above the "
+                        f"₹{self.s.max_loss_per_trade:,.0f} limit per trade")
+            if self.s.max_loss_per_trade and day > self.s.daily_loss_limit:
+                return (f"would take today's loss to about ₹{day:,.0f} if every stop is hit, above the "
+                        f"₹{self.s.daily_loss_limit:,.0f} daily limit")
+            return None
+
+        why = problem(lots)
+        if why:
+            fits = next((n for n in range(lots - 1, 0, -1) if problem(n) is None), 0)
+            raise Refused(f"{lots} lots {why}. " + (f"The most you can buy here now is {fits} lot{'s' if fits > 1 else ''}." if fits
+                                                   else "Not even 1 lot fits."))
 
     def net_realized(self) -> float:
         """Booked P&L after estimated charges: what the loss limit and profit lock count."""
@@ -237,7 +431,9 @@ class Engine:
         return "tap" if offset is None else f"limit {offset:+g}"
 
     def _buy(self, opt: str, token: int | None = None, offset: float | None = None,
-             lots: int | None = None) -> dict:
+             lots: int | None = None, limit: float | None = None, reason: str | None = None,
+             ignore_sideways: bool = False) -> dict:
+        """limit: never pay more than this. reason / ignore_sideways: set by the range rule."""
         spot = self.spot()
         if spot is None:
             return self._refuse("No live Nifty price yet")
@@ -262,10 +458,13 @@ class Engine:
                                   day_loss=self.day_loss(), now=self.clock(),
                                   wall=self.wall(), mono=self.mono())
             price = self._price("BUY", c, q, offset)
+            if limit is not None:
+                price = min(price, limit)
+            self._check_rules(c, qty, price, ignore_sideways)
             self.risk.record("BUY", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch, ValueError) as e:
             return self._refuse(str(e), option_type=opt)
-        return self._send(c, "BUY", qty, price, self._reason(offset), ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
+        return self._send(c, "BUY", qty, price, reason or self._reason(offset), ltp=q.ltp, bid=q.bid, ask=q.ask, spot=spot)
 
     def _sell(self, opt: str, reason: str, token: int | None = None, offset: float | None = None,
               lots: int | None = None) -> dict:
@@ -287,6 +486,9 @@ class Engine:
             verify_type(p.contract, opt)
             self.risk.check_exit(option_type=opt, quote=q, wall=self.wall(), mono=self.mono())
             price = self._price("SELL", p.contract, q, offset)
+            qty = min(qty, self._confirmed_qty(p))
+            if qty <= 0:
+                raise Refused(f"Kite shows you no longer hold {p.contract.label}, so nothing was sent")
             self.risk.record("SELL", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch) as e:
             return self._refuse(str(e), option_type=opt)
@@ -371,6 +573,10 @@ class Engine:
                     notes.append(f"{r.get('tradingsymbol')}: not a Nifty option in today's list, not managed")
                     continue
                 qty = int(r["quantity"])
+                if qty > 0 and r.get("product", self.s.product) != self.s.product:
+                    notes.append(f"{c.label}: held as {r['product']} in Kite, but the app sells as {self.s.product}. "
+                                 "It is NOT managed: no stop-loss from the app. Exit it in Kite.")
+                    continue
                 if qty < 0:
                     notes.append(f"{c.label}: short {-qty} in Kite. The app only buys options and won't manage it.")
                     continue
@@ -433,14 +639,15 @@ class Engine:
                 self._log("cancel", order_id=oid, reason=f"replaced by {reason}")
                 self._event("order", f"Cancelled waiting sell {o.contract.label} at ₹{o.limit:.2f} ({reason})")
         free = p.qty - self._pending_sell_qty(p.contract.token)
+        if free <= 0 or self.mono() < self._exit_retry.get(p.contract.token, 0):
+            return None                   # already selling, or the last exit was refused: retry every 5 s
+        free = min(free, self._confirmed_qty(p))
         if free <= 0:
             return None
         q = self.quotes.get(p.contract.token)
         ref = (q.bid or q.ltp) if q else p.avg_price
         price = round_to_tick(max(ref - 2 * p.contract.tick_size, p.contract.tick_size),
                               p.contract.tick_size, up=False)
-        if self.mono() < self._exit_retry.get(p.contract.token, 0):
-            return None                   # the last exit was refused: retry every 5 s, not every tick
         res = self._send(p.contract, "SELL", free, price, reason,
                          ltp=q.ltp if q else None, bid=q.bid if q else None)
         if not res.get("ok"):
@@ -475,8 +682,11 @@ class Engine:
         fee = self.order_charges(o.side, o.qty, px)
         self.charges += fee
         self.orders_executed += 1
+        self._last_fill[c.token] = self.mono()
         if o.side == "BUY":
             p = self.positions.get(c.token)
+            if p is None:
+                self.rules.on_opened()
             if p:
                 p.avg_price = (p.avg_price * p.qty + px * o.qty) / (p.qty + o.qty)
                 p.qty += o.qty
@@ -487,25 +697,53 @@ class Engine:
             p.best, p.trailing = max(p.best, px), False
             self._event("fill", f"Bought {lots} lot {c.label}, at ₹{px:.2f}")
         else:
-            p = self.positions[c.token]
-            pnl = (px - p.avg_price) * o.qty
-            self.realized += pnl
-            share = p.buy_charges * min(1.0, o.qty / p.qty)
-            p.buy_charges -= share
-            trade_fee = round(share + fee, 2)
-            self.trades.append({"t": self.clock().strftime("%H:%M:%S"), "label": c.label,
-                                "option_type": c.option_type, "lots": lots, "entry": round(p.avg_price, 2),
-                                "exit": px, "pnl": round(pnl, 2), "charges": trade_fee,
-                                "net": round(pnl - trade_fee, 2),
-                                "pnl_pct": round((px / p.avg_price - 1) * 100, 2), "reason": o.reason})
-            self._trade_pnl[c.token] = self._trade_pnl.get(c.token, 0.0) + pnl
-            p.qty -= o.qty
-            if p.qty <= 0:
-                del self.positions[c.token]
-                self.best_trade = max(self.best_trade, self._trade_pnl.pop(c.token))
-                self._check_profit_lock()
+            p = self.positions.get(c.token)
+            if p is None or p.qty < o.qty:
+                self._event("danger", f"Sold {lots} lot {c.label}, more than the app thought you held. "
+                                      "Check your Kite positions for a short position now.")
+                if p is None:
+                    return
+            pnl = self._book_sale(p, o.qty, px, fee, o.reason)
             self._event("fill", f"Sold {lots} lot {c.label}, at ₹{px:.2f} "
                                 f"({'profit' if pnl >= 0 else 'loss'} ₹{abs(pnl):,.2f})")
+
+    def _book_sale(self, p: Position, qty: int, px: float, fee: float, reason: str) -> float:
+        """Record a sale of part or all of a position. Returns its P&L before charges."""
+        c = p.contract
+        pnl = (px - p.avg_price) * qty
+        self.realized += pnl
+        share = p.buy_charges * min(1.0, qty / p.qty)
+        p.buy_charges -= share
+        trade_fee = round(share + fee, 2)
+        self.trades.append({"t": self.clock().strftime("%H:%M:%S"), "label": c.label,
+                            "option_type": c.option_type, "lots": qty // c.lot_size, "entry": round(p.avg_price, 2),
+                            "exit": px, "pnl": round(pnl, 2), "charges": trade_fee,
+                            "net": round(pnl - trade_fee, 2),
+                            "pnl_pct": round((px / p.avg_price - 1) * 100, 2) if p.avg_price else None,
+                            "reason": reason})
+        self._trade_pnl[c.token] = self._trade_pnl.get(c.token, 0.0) + pnl
+        self._trade_net[c.token] = self._trade_net.get(c.token, 0.0) + pnl - trade_fee
+        p.qty -= qty
+        if p.qty <= 0:
+            del self.positions[c.token]
+            self._must_exit.pop(c.token, None)
+            self.best_trade = max(self.best_trade, self._trade_pnl.pop(c.token))
+            self.rules.on_closed(self._trade_net.pop(c.token), self.clock())
+            self._check_profit_lock()
+        return pnl
+
+    def _exit_until_gone(self, p: Position, reason: str) -> Order | None:
+        """Forced exit that monitor() keeps trying if Kite refuses it."""
+        self._must_exit[p.contract.token] = reason
+        return self._forced_exit(p, reason)
+
+    def _exit_waiting(self, p: Position) -> bool:
+        """An exit is already working, or was just refused and will be retried shortly."""
+        # Your own waiting limit sells don't count: a stop-loss cancels and replaces those.
+        working = sum(o.qty for o in self.broker.open_orders.values()
+                      if o.side == "SELL" and o.contract.token == p.contract.token and not o.reason.startswith("limit"))
+        return (working >= p.qty
+                or self.mono() < self._exit_retry.get(p.contract.token, 0))
 
     # ---- kill switch and monitor -------------------------------------------
     def close_all(self, option_type: str | None = None) -> dict:
@@ -514,6 +752,8 @@ class Engine:
         with self.lock:
             what = {"CE": "CALLs", "PE": "PUTs", None: "positions"}[option_type]
             self._log("close_all", option_type=option_type)
+            if self.range.on and option_type in (None, self.range.contract.option_type):
+                self.range.stop("you closed positions")
             n = 0
             for oid, o in list(self.broker.open_orders.items()):
                 if o.side == "BUY" and option_type in (None, o.contract.option_type):
@@ -521,7 +761,7 @@ class Engine:
                     self._event("order", f"Cancelled unfilled buy {o.contract.label}")
             for p in list(self.positions.values()):
                 if option_type in (None, p.contract.option_type):
-                    if self._forced_exit(p, f"close all {what}"):
+                    if self._exit_until_gone(p, f"close all {what}"):
                         n += 1
             if not n:
                 return self._refuse(f"No open {what} to close")
@@ -531,12 +771,13 @@ class Engine:
     def kill_switch(self) -> dict:
         with self.lock:
             self._log("kill_switch")
+            self.range.stop("kill switch pressed")
             for oid, o in list(self.broker.open_orders.items()):
                 if o.side == "BUY":
                     self.broker.cancel(oid)
                     self._event("order", f"Cancelled unfilled buy {o.contract.label}")
             for p in list(self.positions.values()):
-                self._forced_exit(p, "kill switch")
+                self._exit_until_gone(p, "kill switch")
             self._event("warn", "Kill switch pressed: cancelled open buys and exiting all positions")
             return {"ok": True}
 
@@ -547,13 +788,23 @@ class Engine:
                 self._on_fill(o)
             for level, msg in self.broker.notes():
                 self._event(level, msg)
+            for tok in self.broker.rejected_sells():
+                self._exit_retry[tok] = self.mono() + 5     # don't hammer Kite with the same refused exit
+                self._account_try = -1e9                    # and look at what is really held
+            self._sync_account()
             self._expiry_exits()
+            for tok, why in list(self._must_exit.items()):
+                if tok in self.positions:
+                    self._forced_exit(self.positions[tok], why)
+            self.range.step()
             # stop-loss and target
             for p in list(self.positions.values()):
                 m = self.mark(p.contract.token)
                 if m is None:
                     continue
                 self._trail(p, m)
+                if self._exit_waiting(p):
+                    continue
                 if p.stop is not None and m <= p.stop:
                     why = "trailing stop" if p.trailing else "stop-loss"
                     self._event("warn", f"{why.capitalize()} hit on {p.contract.label} (₹{m:.2f} ≤ ₹{p.stop:.2f})")
@@ -570,11 +821,11 @@ class Engine:
                             self.broker.cancel(oid)
                     why = "kill switch" if "Kill switch" in msg else "auto-sell"
                     for p in list(self.positions.values()):
-                        self._forced_exit(p, why)
+                        self._exit_until_gone(p, why)
             # re-price working exits every second until filled; cancel buys that didn't fill
             now = self.mono()
             for oid, o in list(self.broker.open_orders.items()):
-                if (o.side == "BUY" and o.reason == "tap"
+                if (o.side == "BUY" and o.reason in ("tap", "range buy")
                         and now - self._placed.get(oid, now) >= self.s.entry_order_timeout_s):
                     self.broker.cancel(oid)
                     self._log("cancel", order_id=oid, reason="entry not filled in time")
@@ -641,6 +892,15 @@ class Engine:
             w = self.cal.holiday_list_warning(now.date())
             if w:
                 banners.append(w)
+            until = self.rules.break_until(now)
+            if until:
+                banners.append(f"Break after a losing trade: new buys open again at {until:%H:%M:%S}.")
+            market = self.market()
+            if market["state"] == "sideways":
+                banners.append(f"Nifty is moving sideways between {market['low']:,.0f} and {market['high']:,.0f}."
+                               + (" New buys are blocked until it breaks out." if self.s.sideways_rule == "block"
+                                  else " Consider waiting for a breakout."))
+            acct, in_kite = self.account_pnl(), self._traded_in_kite()
             if self.s.stop_loss_points is None and self.s.stop_loss_pct is None:
                 banners.append("No stop-loss set. Set stop_loss_points in config.toml.")
             return {
@@ -664,7 +924,15 @@ class Engine:
                            "warn_levels": self.s.warn_levels,
                            "auto_squareoff_loss": self.s.auto_squareoff_loss,
                            "capital": self.s.capital},
-                "entries_blocked": self.risk.entries_blocked_reason or self.profit_locked,
+                "entries_blocked": (self.risk.entries_blocked_reason or self.profit_locked
+                                    or self.rules.stopped_today(in_kite)),
+                "rules": {"trades": max(self.rules.opened, in_kite), "max_trades": self.s.max_trades_per_day,
+                          "losses_in_row": self.rules.losses_in_row, "max_losses_in_row": self.s.max_losses_in_row,
+                          "break_until": until.strftime("%H:%M:%S") if until else None,
+                          "max_loss_per_trade": self.s.max_loss_per_trade,
+                          "sideways_rule": self.s.sideways_rule, "market": market},
+                "range": self.range.state(),
+                "kite_day_pnl": round(acct, 2) if acct is not None else None,
                 "trades": self.trades[-50:][::-1],
                 "summary": {"closed": len(self.trades),
                             "wins": sum(1 for t in self.trades if t.get("net", t["pnl"]) > 0),

@@ -68,6 +68,7 @@ class AppState:
         broker = DryRunBroker(self.quotes, self.s.product, slippage=slippage)
         self.engine = (Engine(self.s, chain, self.quotes, broker) if clock is None
                        else Engine(self.s, chain, self.quotes, broker, clock=clock))
+        self.engine.candles = self.candles
         threading.Thread(target=self._loop, daemon=True, name="monitor").start()
 
     def _loop(self) -> None:
@@ -323,7 +324,8 @@ def create_app(settings: Settings, sim: bool = False, replay: dict | None = None
         live_s = dataclasses.replace(settings, dry_run=False)
         live = Engine(live_s, eng.chain, st.quotes, KiteBroker(st.kite, settings.product))
         try:
-            live.adopt_positions(st.kite.positions().get("net", []))
+            live.candles = st.candles
+            live.go_live(st.kite.positions().get("net", []))
             others = [o for o in st.kite.orders() if o.get("status") in ("OPEN", "TRIGGER PENDING")]
             if others:
                 live._event("warn", f"{len(others)} order(s) already open in Kite that this app didn't place. "
@@ -333,6 +335,21 @@ def create_app(settings: Settings, sim: bool = False, replay: dict | None = None
         st.practice_engine, st.engine = eng, live
         live._event("danger", "LIVE: taps now send REAL orders to Kite. Loss limit, profit lock and exits apply.")
         return {"ok": True, "mode": "LIVE"}
+
+    @app.post("/api/range/start")
+    def range_start(request: Request, strike: int, opt: str, buy: float, sell: float, qty: int,
+                    sideways: bool = False):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        return st.engine.range.start(strike, opt.upper(), buy, sell, qty, sideways)
+
+    @app.post("/api/range/stop")
+    def range_stop(request: Request):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        return st.engine.range.stop()
 
     @app.post("/api/kill")
     def kill(request: Request):

@@ -15,7 +15,8 @@ def test_implied_vol_round_trip_and_greeks():
 
 
 def client(tmp_path):
-    app = create_app(Settings(log_dir=str(tmp_path)), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
+    app.state.st.engine.broker.slippage = None   # random slippage can leave a buy waiting, which isn't tested here
     time.sleep(1.2)   # let the simulated market tick (OI change, volume)
     return app, TestClient(app, base_url="http://127.0.0.1")
 
@@ -62,6 +63,7 @@ def test_tap_any_strike_with_same_checks(tmp_path):
 
 def test_lots_picker_buys_and_sells_that_many_lots(tmp_path):
     app, c = client(tmp_path)
+    app.state.st.s.max_loss_per_trade = 0      # 10 lots is over the default limit per trade
     tok = app.state.st.token
     d = c.get("/api/chain?strikes=3").json()
     assert d["max_lots"] == 10

@@ -100,7 +100,7 @@ def test_fetch_kite_gets_real_option_minutes_near_the_day_range():
 
 
 def saved(tmp_path, options=None):
-    s = Settings(log_dir=str(tmp_path))
+    s = Settings(sideways_rule="off", log_dir=str(tmp_path))
     p = replay_path(s.log_dir, DAY)
     save_day(p, DAY, fake_day(), {"h": 25750, "l": 25550, "c": 25690}, 11.5, "test", options)
     return s, load_day(p)

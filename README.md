@@ -114,6 +114,50 @@ The day's loss counts booked losses plus open positions marked at the bid.
   (₹20 per order, 0.15% STT on sells, exchange, SEBI, stamp duty, GST). Day P&L,
   the ₹10,000 loss limit and the ₹20,000 profit lock all count P&L after charges.
 
+### Rules for new buys
+
+These only refuse new buys. They never block a sell. Change them in `config.toml`;
+0 (or `"off"`) turns one off.
+
+| Rule | Default | Setting |
+| --- | --- | --- |
+| Loss per trade if the stop is hit, which caps the lots | ₹2,000 | `max_loss_per_trade` |
+| Room left: a buy must fit in the daily limit if every open stop is hit | on with the rule above | |
+| Break after a losing trade | 15 min | `loss_break_min` |
+| Losing trades in a row that end the day | 3 | `max_losses_in_row` |
+| Trades a day | 8 | `max_trades_per_day` |
+| No buys while Nifty moves sideways, until it breaks out or trends | `"block"` | `sideways_rule` (`"warn"`, `"off"`) |
+
+"Sideways" means that over the last hour Nifty's net move was under 20% of the distance
+it travelled, and it is still inside that hour's range. It describes the past hour and
+does not predict the next one. The rules cap losses; they don't make trades profitable.
+A stop can fill below its price in a fast market, so a loss can go past the planned amount.
+
+### Range rule (PRACTICE only)
+
+**Range rule** on the chain page buys one option near a price, sells it at a higher
+one, and repeats, for example buy near 88 and sell at 95. Start it from the form; it
+is off after every restart. Each buy passes all the checks and rules above and gets the
+normal stop-loss. The rule turns itself off when a trade ends any way other than at the
+sell price, when a daily limit is reached, and at the expiry-day cut-off. Because the
+sideways rule would stop it buying in a range, the form has a box to allow that.
+
+### LIVE follows your Kite account
+
+In LIVE the app reads your Kite positions every 3 seconds (`watch_kite`):
+
+- The daily loss limit counts everything traded in Kite today, not only this app's trades.
+- A Nifty option you buy directly in Kite (NRML) gets the app's stop and target. MIS and
+  short positions are listed but not managed.
+- A position you close in Kite is dropped. Before every sell the app checks that you still
+  hold it, so a stop can't sell something that is already gone.
+- If you switch to LIVE when today's loss is already past the limit, new buys are blocked
+  but open positions are not sold at once. Their own stops still apply.
+
+The app can't block orders you place in Kite itself. For that, use Zerodha's Kill switch
+(Profile > Segments). Stops run only while the app is on.
+If you also set a GTT stop in Kite, cancel it when the position is closed.
+
 Every tap, order, fill and refusal is written to `logs/YYYY-MM-DD.jsonl`,
 including the exact `kite.place_order` parameters.
 

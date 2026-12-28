@@ -16,6 +16,7 @@
   .bar select { padding:4px 6px; border:1px solid #d5d8dd; border-radius:3px; background:#fff; }
   .mode.live { background:var(--down); color:#fff; animation:blink 1.6s ease-in-out infinite; }
   body.is-live .bar { border-top:4px solid var(--down); }
+  #rangebox { gap:10px; align-items:center; font-size:12px; flex-wrap:wrap; } #rangebox[hidden] { display:none; }
   #modebox { display:inline-flex; gap:6px; align-items:center; font-size:12px; } #modebox[hidden] { display:none; }
   .mode { cursor:pointer; font-weight:700; padding:2px 8px; border-radius:3px; background:#fff4cc; color:#6b4f00; font-size:12px; }
   .muted { color:var(--muted); }
@@ -172,6 +173,7 @@
     #chartbox .ch { padding:4px 8px; gap:6px; flex-wrap:wrap; }
     #chartbox .cb { flex-direction:column; padding:0 8px 8px; }
     #cv { height:200px; } #lean { width:auto; border-left:0; padding-left:0; max-height:none; }
+    .sum > span:has(#s-rules) { grid-column:1/-1; }
     td { padding:6px 4px; } td.ltp { min-width:0; } td.strike { min-width:56px; }
     #dock .dh { padding:6px 8px; gap:8px; flex-wrap:wrap; } #dock .rules { display:none; }
     #dock .db { max-height:40vh; } #dock table { font-size:12px; }
@@ -218,6 +220,7 @@
     <span id="mb-prac" hidden><button id="mb-back" class="cab ce">Back to practice</button></span>
     <button id="mb-x" class="cab">Close</button>
   </span>
+  <button id="r-open" class="cab" type="button">Range rule: <span id="r-badge">off</span></button>
   <div class="cols">
     <details class="colpick"><summary>Columns ▾</summary><div>
     <label><input type="checkbox" id="c-greeks"> Greeks</label>
@@ -238,6 +241,8 @@
   <span><span class="k">Loss vs ₹<span id="s-lim"></span> kill switch</span><span class="meter"><i id="s-lossbar" style="background:var(--down)"></i></span> <span id="s-loss"></span></span>
   <span><span class="k">Booked profit vs ₹<span id="s-plock"></span> lock</span><span class="meter"><i id="s-profbar" style="background:var(--up)"></i></span> <span id="s-prof"></span></span>
   <span><span class="k">Trades (won / lost)</span><b id="s-trades">–</b></span>
+  <span title="Rules that limit losses. Change them in config.toml"><span class="k">Rules</span><b id="s-rules">–</b></span>
+  <span id="s-kitebox" hidden title="Everything traded in your Kite account today, including trades not made in this app. The daily loss limit uses this."><span class="k">Kite day P&amp;L</span><b id="s-kite">–</b></span>
   <span title="Executed orders are charged: ₹20 brokerage each, plus STT, exchange, SEBI, stamp and GST (Zerodha rates)"><span class="k">Orders · charges</span><b><span id="s-orders">0</span> · <span id="s-charges">₹0.00</span></b></span>
 
   <span id="s-alert"></span>
@@ -247,6 +252,17 @@
     <button class="cab all" data-w="all" title="Sell every open position; trading stays allowed">Close everything</button>
   </span>
   <button class="killb" id="kill" title="Cancel open buys and exit every position">KILL SWITCH</button>
+ </div>
+ <div class="row" id="rangebox" hidden>
+  <b>Range rule (PRACTICE only)</b>
+  <span>Strike <input id="r-strike" size="6" inputmode="numeric"></span>
+  <select id="r-opt" aria-label="CALL or PUT"><option value="CE">CALL</option><option value="PE">PUT</option></select>
+  <span>Buy near ₹<input id="r-buy" size="5" inputmode="decimal"></span>
+  <span>Sell at ₹<input id="r-sell" size="5" inputmode="decimal"></span>
+  <span>Quantity <input id="r-qty" size="6" inputmode="numeric"></span>
+  <label><input type="checkbox" id="r-side"> Buy even while Nifty is sideways</label>
+  <button id="r-go" class="cab ce" type="button">Start</button> <button id="r-stop" class="cab" type="button">Stop</button>
+  <span id="r-status" class="muted"></span>
  </div>
  <div class="row" id="bnr"></div>
 </div>
@@ -740,6 +756,26 @@ async function switchMode(mode, confirm) {
 $("mb-go").addEventListener("click", () => switchMode("live", $("mb-in").value.trim().toUpperCase()));
 $("mb-in").addEventListener("keydown", e => { if (e.key === "Enter") switchMode("live", $("mb-in").value.trim().toUpperCase()); });
 $("mb-back").addEventListener("click", () => switchMode("practice"));
+$("r-open").addEventListener("click", () => { $("rangebox").hidden = !$("rangebox").hidden; });
+async function rangeCall(path) {
+  let j; try { j = await (await fetch("/api/range/" + path, { method: "POST", headers: { "X-Autotrade-Token": TOKEN } })).json(); }
+  catch (e) { flash("Couldn't reach the app", true); return; }
+  if (!j.ok) flash(j.error || (typeof j.detail === "string" ? j.detail : "Check the numbers in the range form"), true);
+  refreshState();
+}
+$("r-go").addEventListener("click", () => rangeCall("start?" + new URLSearchParams({ strike: $("r-strike").value.trim(), opt: $("r-opt").value,
+  buy: $("r-buy").value.trim(), sell: $("r-sell").value.trim(), qty: $("r-qty").value.trim(), sideways: $("r-side").checked })));
+$("r-stop").addEventListener("click", () => rangeCall("stop"));
+let rangeFilled = false;
+function showRange(r) {
+  if (!rangeFilled || r.on) {
+    $("r-strike").value = r.strike; $("r-opt").value = r.option_type; $("r-buy").value = r.buy; $("r-sell").value = r.sell;
+    $("r-qty").value = r.qty; if (r.on) $("r-side").checked = r.buy_when_sideways; rangeFilled = true;
+  }
+  for (const id of ["r-strike", "r-opt", "r-buy", "r-sell", "r-qty", "r-side", "r-go"]) $(id).disabled = r.on;
+  $("r-stop").disabled = !r.on; $("r-badge").textContent = r.on ? "ON" : "off";
+  $("r-status").textContent = `${r.status} · ${r.rounds} round${r.rounds === 1 ? "" : "s"} done`;
+}
 async function refreshState() {
   let s; try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
   if (!s.logged_in) return;
@@ -764,11 +800,18 @@ async function refreshState() {
     $("s-prof").textContent = rs(Math.max(0, s.net_realized));
   }
   const sm = s.summary; $("s-trades").textContent = `${sm.closed} (${sm.wins} / ${sm.losses})`;
+  const G = s.rules; showRange(s.range);
+  $("s-rules").textContent = [G.max_trades ? `trades ${G.trades}/${G.max_trades}` : `trades ${G.trades}`,
+    G.max_losses_in_row ? `losses in a row ${G.losses_in_row}/${G.max_losses_in_row}` : "",
+    G.max_loss_per_trade ? `max loss ₹${G.max_loss_per_trade.toLocaleString("en-IN")}/trade` : "",
+    G.market.state === "sideways" ? "market sideways" : G.market.state === "moving" ? "market moving" : ""].filter(Boolean).join(" · ");
+  $("s-kitebox").hidden = s.kite_day_pnl == null;
+  if (s.kite_day_pnl != null) { $("s-kite").textContent = rs(s.kite_day_pnl); sign($("s-kite"), s.kite_day_pnl); }
   const al = $("s-alert"); al.textContent = ""; al.className = "";
   if (s.entries_blocked) { al.textContent = s.entries_blocked.startsWith("Profit") ? "Profit lock on: no new entries today" : "New entries blocked today"; al.className = s.entries_blocked.startsWith("Profit") ? "alert ok" : "alert"; al.title = s.entries_blocked; }
   const bn = $("bnr"); bn.innerHTML = "";
   const addB = (t, cls) => { const e = document.createElement("span"); e.textContent = t; if (cls) e.className = cls; bn.appendChild(e); };
-  if (s.halted) addB("Stopped for the day: the kill switch fired. No new trades until tomorrow.", "danger");
+  if (s.halted) addB(s.entries_blocked || "Stopped for the day: the kill switch fired. No new trades until tomorrow.", "danger");
   if (s.price_age != null && s.price_age > 2) addB(`Prices are ${s.price_age}s old. Taps are refused until fresh prices arrive.`, "warn");
   s.banners.forEach(t => addB(t));
   const recent = s.events.find(e => e.level === "warn" || e.level === "danger");

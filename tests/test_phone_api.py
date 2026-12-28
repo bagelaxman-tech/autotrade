@@ -11,7 +11,7 @@ PHONE = "autotrade.example.ts.net"
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOTRADE_PHONE_TOKEN", TOKEN)
-    return create_app(Settings(log_dir=str(tmp_path), phone_hosts=[PHONE]), sim=True)
+    return create_app(Settings(sideways_rule="off", log_dir=str(tmp_path), phone_hosts=[PHONE]), sim=True)
 
 
 def phone(app):
@@ -61,7 +61,7 @@ def test_login_needs_one_time_link(app):
 
 def test_off_without_token(tmp_path, monkeypatch):
     monkeypatch.delenv("AUTOTRADE_PHONE_TOKEN", raising=False)
-    a = create_app(Settings(log_dir=str(tmp_path), phone_hosts=[PHONE]), sim=True)
+    a = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path), phone_hosts=[PHONE]), sim=True)
     assert phone(a).get("/api/v1/state", headers=AUTH).status_code == 403
     local = TestClient(a, base_url="http://127.0.0.1")
     assert local.get("/api/v1/state", headers=AUTH).status_code == 404
@@ -71,11 +71,11 @@ def test_off_without_token(tmp_path, monkeypatch):
 def test_short_token_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOTRADE_PHONE_TOKEN", "short")
     with pytest.raises(SystemExit):
-        create_app(Settings(log_dir=str(tmp_path)), sim=True)
+        create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
 
 
 def test_phone_browser_gets_full_screens_only_for_listed_tailscale_user(tmp_path):
-    app = create_app(Settings(log_dir=str(tmp_path), phone_hosts=[PHONE], phone_ui_users=["me@example.com"]), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path), phone_hosts=[PHONE], phone_ui_users=["me@example.com"]), sim=True)
     c = phone(app)
     assert c.get("/chain").status_code == 403                                           # no identity
     assert c.get("/chain", headers={"Tailscale-User-Login": "someone@else.com"}).status_code == 403

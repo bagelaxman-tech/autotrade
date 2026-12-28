@@ -25,6 +25,7 @@ class RiskManager:
         self.entries_blocked_reason: str | None = None
         self.halted = False  # everything was sold by a loss limit: no more entries today
         self._backstop_hit = False
+        self.past_at_start = False  # the limit was already passed when LIVE was switched on
 
     # ---- per-tap checks -----------------------------------------------
     def _rate_and_double_tap(self, key: tuple, mono: float) -> None:
@@ -58,7 +59,8 @@ class RiskManager:
         mono = time.monotonic() if mono is None else mono
         if self.halted:
             raise Refused(self.entries_blocked_reason if self.entries_blocked_reason and
-                          self.s.daily_loss_action == "kill" and not self._backstop_hit
+                          (self.past_at_start or
+                           self.s.daily_loss_action == "kill" and not self._backstop_hit)
                           else "Auto-sell fired today. New entries are blocked until tomorrow.")
         if not self.cal.is_open(now):
             if self.cal.is_trading_day(now.date()):
@@ -90,6 +92,18 @@ class RiskManager:
         self._rate_and_double_tap(("SELL", option_type), mono)
 
     # ---- day loss ---------------------------------------------------------
+    def start_past_limit(self, day_loss: float) -> str | None:
+        """LIVE switched on after today's loss already passed the limit: no new buys, but don't dump
+        what is open the moment the app connects. Each position still has its own stop."""
+        if day_loss < self.s.daily_loss_limit or self.past_at_start:
+            return None
+        self.halted = self._backstop_hit = self.past_at_start = True
+        self.warned.update(self.s.warn_levels)
+        self.entries_blocked_reason = (
+            f"Today's loss in Kite is ₹{day_loss:,.0f}, past the ₹{self.s.daily_loss_limit:,.0f} limit. "
+            "New buys are blocked until tomorrow. Open positions keep their stop-loss.")
+        return self.entries_blocked_reason
+
     def evaluate(self, day_loss: float) -> list[tuple[str, str]]:
         """Return events for the current loss: ('warn', msg), ('block', msg), ('squareoff', msg)."""
         events = []

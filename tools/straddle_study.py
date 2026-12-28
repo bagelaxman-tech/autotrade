@@ -1,8 +1,8 @@
 """Offline test of the "buy CE + PE, sell the winner, add to the loser" idea. Sends no orders.
 
     pip install numpy scipy
-    python tools/straddle_test.py --days 4000 --out results.json
-    python tools/straddle_test.py --real NIFTY-2026-12-18.json      # real Nifty minutes, modelled options
+    python tools/straddle_study.py --days 4000 --out results.json
+    python tools/straddle_study.py --real NIFTY-2026-12-18.json      # real Nifty minutes, modelled options
 
 Rules tested (1 lot = 65):
   09:20  buy 1 lot CE and 1 lot PE at the at-the-money strike.

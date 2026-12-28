@@ -142,6 +142,28 @@ normal stop-loss. The rule turns itself off when a trade ends any way other than
 sell price, when a daily limit is reached, and at the expiry-day cut-off. Because the
 sideways rule would stop it buying in a range, the form has a box to allow that.
 
+### Auto breakout (PRACTICE only)
+
+**Auto breakout** on the chain page makes one practice trade a day by itself on live prices:
+
+1. From 9:15 to 10:15 it notes Nifty's high and low.
+2. The first time Nifty goes above that high it buys 1 lot of the at-the-money CALL; below the
+   low, the PUT. Nearest expiry, no new trade after 15:00.
+3. The stop-loss is 28 points under the entry (₹1,820 a lot, about ₹1,920 with charges). There
+   is no target.
+4. It sells at 15:15 if the stop has not been hit.
+
+It refuses to run in LIVE. Each buy passes the same checks and daily limits as a tap, except the
+sideways rule. Your own practice trades share those limits, so they can block it.
+
+Each morning: start the app before 9:15, log in with Kite, and leave the laptop awake until 15:30.
+Auto breakout stays on from day to day until you turn it off. If the app starts late it loads the
+morning's prices, and skips the day when the breakout was already missed.
+
+Every day it ran is one line in `logs/auto-breakout.csv`, with entry, exit, charges and net result,
+or the reason there was no trade. In past data the average was too close to zero to tell from luck
+(`tools/strategy_compare.py`), so treat it as an experiment, not a proven strategy.
+
 ### LIVE follows your Kite account
 
 In LIVE the app reads your Kite positions every 3 seconds (`watch_kite`):

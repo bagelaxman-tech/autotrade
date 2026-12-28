@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .broker import BrokerRejected, DryRunBroker, Order
+from .auto_breakout import REASON as AUTO_REASON, AutoBreakout
 from .market_calendar import MarketCalendar, now_ist
 from .config import Settings
 from .instruments import Contract, ContractTypeMismatch, OptionChain, verify_type
@@ -81,6 +82,7 @@ class Engine:
         self.pos_path = Path(settings.log_dir) / "practice-positions.json"
         self._expiry_noted: set[int] = set()
         self._load_positions()
+        self.auto = AutoBreakout(self)              # PRACTICE only; after the log folder and positions exist
 
     def _day_snapshot(self) -> dict:
         return {"realized": round(self.realized, 2), "charges": round(self.charges, 2),
@@ -286,15 +288,17 @@ class Engine:
             return {"state": "off" if self.s.sideways_rule == "off" else "unknown"}
         return market_state(self.candles.bars(1), self.spot(), self.s.sideways_window_min, self.s.sideways_threshold)
 
-    def _planned_loss(self, c: Contract, qty: int, price: float) -> tuple[float, float]:
+    def _planned_loss(self, c: Contract, qty: int, price: float,
+                      stop_points: float | None = None) -> tuple[float, float]:
         """(loss on this contract if its stop is hit, today's loss if every open stop is hit), with this buy added.
-        Without a stop the whole premium counts."""
+        Without a stop the whole premium counts. stop_points: this buy's own stop, instead of the usual exits."""
         parts = [(qty, price)] + [(o.qty, o.limit) for o in self.broker.open_orders.values()
                                   if o.side == "BUY" and o.contract.token == c.token]
         p = self.positions.get(c.token)
         new_qty, new_cost = sum(q for q, _ in parts), sum(q * x for q, x in parts)
         tot, cost = new_qty + (p.qty if p else 0), new_cost + (p.qty * p.avg_price if p else 0)
-        stop = self._exit_levels(cost / tot)[0] or 0.0
+        stop = (max(cost / tot - stop_points, 0.0) if stop_points is not None
+                else self._exit_levels(cost / tot)[0] or 0.0)
         trade = cost - stop * tot
         now_worth = new_cost + (p.qty * (self.mark(c.token) or p.avg_price) if p else 0)
         day = self.day_loss() + max(0.0, now_worth - stop * tot)
@@ -306,7 +310,8 @@ class Engine:
                 day += (o.limit - (self._exit_levels(o.limit)[0] or 0.0)) * o.qty
         return trade, day
 
-    def _check_rules(self, c: Contract, qty: int, price: float, ignore_sideways: bool = False) -> None:
+    def _check_rules(self, c: Contract, qty: int, price: float, ignore_sideways: bool = False,
+                     stop_points: float | None = None) -> None:
         reason = self.rules.stopped_today(self._traded_in_kite())
         if reason:
             raise Refused(reason)
@@ -315,15 +320,15 @@ class Engine:
         if m["state"] == "sideways" and self.s.sideways_rule == "block" and not ignore_sideways:
             raise Refused(f"Nifty is moving sideways between {m['low']:,.0f} and {m['high']:,.0f}. New buys open "
                           "again when it breaks out or starts trending (sideways_rule).")
-        self._check_size(c, qty // c.lot_size, price)
+        self._check_size(c, qty // c.lot_size, price, stop_points)
 
     def _open_buy(self, token: int) -> bool:
         return any(o.side == "BUY" and o.contract.token == token for o in self.broker.open_orders.values())
 
-    def _check_size(self, c: Contract, lots: int, price: float) -> None:
+    def _check_size(self, c: Contract, lots: int, price: float, stop_points: float | None = None) -> None:
         """Refuse a buy whose planned loss is over the per-trade limit or what is left of the daily one."""
         def problem(n: int) -> str | None:
-            trade, day = self._planned_loss(c, n * c.lot_size, price)
+            trade, day = self._planned_loss(c, n * c.lot_size, price, stop_points)
             if self.s.max_loss_per_trade and trade > self.s.max_loss_per_trade:
                 return (f"would lose about ₹{trade:,.0f} at the stop-loss, above the "
                         f"₹{self.s.max_loss_per_trade:,.0f} limit per trade")
@@ -432,8 +437,8 @@ class Engine:
 
     def _buy(self, opt: str, token: int | None = None, offset: float | None = None,
              lots: int | None = None, limit: float | None = None, reason: str | None = None,
-             ignore_sideways: bool = False) -> dict:
-        """limit: never pay more than this. reason / ignore_sideways: set by the range rule."""
+             ignore_sideways: bool = False, stop_points: float | None = None) -> dict:
+        """limit: never pay more than this. reason, ignore_sideways and stop_points: set by the automatic rules."""
         spot = self.spot()
         if spot is None:
             return self._refuse("No live Nifty price yet")
@@ -460,7 +465,7 @@ class Engine:
             price = self._price("BUY", c, q, offset)
             if limit is not None:
                 price = min(price, limit)
-            self._check_rules(c, qty, price, ignore_sideways)
+            self._check_rules(c, qty, price, ignore_sideways, stop_points)
             self.risk.record("BUY", opt, self.mono())
         except (Refused, PriceRejected, ContractTypeMismatch, ValueError) as e:
             return self._refuse(str(e), option_type=opt)
@@ -754,6 +759,7 @@ class Engine:
             self._log("close_all", option_type=option_type)
             if self.range.on and option_type in (None, self.range.contract.option_type):
                 self.range.stop("you closed positions")
+            self.auto.skip_today("you closed positions")
             n = 0
             for oid, o in list(self.broker.open_orders.items()):
                 if o.side == "BUY" and option_type in (None, o.contract.option_type):
@@ -772,6 +778,7 @@ class Engine:
         with self.lock:
             self._log("kill_switch")
             self.range.stop("kill switch pressed")
+            self.auto.stop("kill switch pressed")
             for oid, o in list(self.broker.open_orders.items()):
                 if o.side == "BUY":
                     self.broker.cancel(oid)
@@ -797,6 +804,7 @@ class Engine:
                 if tok in self.positions:
                     self._forced_exit(self.positions[tok], why)
             self.range.step()
+            self._auto_step()
             # stop-loss and target
             for p in list(self.positions.values()):
                 m = self.mark(p.contract.token)
@@ -825,7 +833,7 @@ class Engine:
             # re-price working exits every second until filled; cancel buys that didn't fill
             now = self.mono()
             for oid, o in list(self.broker.open_orders.items()):
-                if (o.side == "BUY" and o.reason in ("tap", "range buy")
+                if (o.side == "BUY" and o.reason in ("tap", "range buy", AUTO_REASON)
                         and now - self._placed.get(oid, now) >= self.s.entry_order_timeout_s):
                     self.broker.cancel(oid)
                     self._log("cancel", order_id=oid, reason="entry not filled in time")
@@ -847,6 +855,14 @@ class Engine:
                 self._on_fill(o)
             self._save_day()
             self._save_positions()
+
+    def _auto_step(self) -> None:
+        """A fault in the automatic trader must never stop the stop-losses below it in monitor()."""
+        try:
+            self.auto.step()
+        except Exception as e:
+            self.auto.on, self.auto.status = False, f"Off: error ({e})"
+            self._event("danger", f"Auto breakout turned itself off after an error: {e!r}")
 
     # ---- state for the screen ----------------------------------------------
     def state(self) -> dict:
@@ -932,6 +948,7 @@ class Engine:
                           "max_loss_per_trade": self.s.max_loss_per_trade,
                           "sideways_rule": self.s.sideways_rule, "market": market},
                 "range": self.range.state(),
+                "auto": self.auto.state(),
                 "kite_day_pnl": round(acct, 2) if acct is not None else None,
                 "trades": self.trades[-50:][::-1],
                 "summary": {"closed": len(self.trades),

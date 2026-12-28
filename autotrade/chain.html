@@ -16,7 +16,7 @@
   .bar select { padding:4px 6px; border:1px solid #d5d8dd; border-radius:3px; background:#fff; }
   .mode.live { background:var(--down); color:#fff; animation:blink 1.6s ease-in-out infinite; }
   body.is-live .bar { border-top:4px solid var(--down); }
-  #rangebox { gap:10px; align-items:center; font-size:12px; flex-wrap:wrap; } #rangebox[hidden] { display:none; }
+  #rangebox, #autobox { gap:10px; align-items:center; font-size:12px; flex-wrap:wrap; } #rangebox[hidden], #autobox[hidden] { display:none; }
   #modebox { display:inline-flex; gap:6px; align-items:center; font-size:12px; } #modebox[hidden] { display:none; }
   .mode { cursor:pointer; font-weight:700; padding:2px 8px; border-radius:3px; background:#fff4cc; color:#6b4f00; font-size:12px; }
   .muted { color:var(--muted); }
@@ -221,6 +221,7 @@
     <button id="mb-x" class="cab">Close</button>
   </span>
   <button id="r-open" class="cab" type="button">Range rule: <span id="r-badge">off</span></button>
+  <button id="a-open" class="cab" type="button">Auto breakout: <span id="a-badge">off</span></button>
   <div class="cols">
     <details class="colpick"><summary>Columns ▾</summary><div>
     <label><input type="checkbox" id="c-greeks"> Greeks</label>
@@ -263,6 +264,12 @@
   <label><input type="checkbox" id="r-side"> Buy even while Nifty is sideways</label>
   <button id="r-go" class="cab ce" type="button">Start</button> <button id="r-stop" class="cab" type="button">Stop</button>
   <span id="r-status" class="muted"></span>
+ </div>
+ <div class="row" id="autobox" hidden>
+  <b>Auto breakout (PRACTICE only, no real orders)</b>
+  <button id="a-go" class="cab ce" type="button">Turn on</button> <button id="a-stop" class="cab" type="button">Turn off</button>
+  <span id="a-status"></span>
+  <span id="a-sum" class="muted"></span>
  </div>
  <div class="row" id="bnr"></div>
 </div>
@@ -757,8 +764,9 @@ $("mb-go").addEventListener("click", () => switchMode("live", $("mb-in").value.t
 $("mb-in").addEventListener("keydown", e => { if (e.key === "Enter") switchMode("live", $("mb-in").value.trim().toUpperCase()); });
 $("mb-back").addEventListener("click", () => switchMode("practice"));
 $("r-open").addEventListener("click", () => { $("rangebox").hidden = !$("rangebox").hidden; });
-async function rangeCall(path) {
-  let j; try { j = await (await fetch("/api/range/" + path, { method: "POST", headers: { "X-Autotrade-Token": TOKEN } })).json(); }
+const rangeCall = path => ruleCall("range/" + path);
+async function ruleCall(path) {
+  let j; try { j = await (await fetch("/api/" + path, { method: "POST", headers: { "X-Autotrade-Token": TOKEN } })).json(); }
   catch (e) { flash("Couldn't reach the app", true); return; }
   if (!j.ok) flash(j.error || (typeof j.detail === "string" ? j.detail : "Check the numbers in the range form"), true);
   refreshState();
@@ -766,6 +774,16 @@ async function rangeCall(path) {
 $("r-go").addEventListener("click", () => rangeCall("start?" + new URLSearchParams({ strike: $("r-strike").value.trim(), opt: $("r-opt").value,
   buy: $("r-buy").value.trim(), sell: $("r-sell").value.trim(), qty: $("r-qty").value.trim(), sideways: $("r-side").checked })));
 $("r-stop").addEventListener("click", () => rangeCall("stop"));
+$("a-open").addEventListener("click", () => { $("autobox").hidden = !$("autobox").hidden; });
+$("a-go").addEventListener("click", () => ruleCall("auto/start"));
+$("a-stop").addEventListener("click", () => ruleCall("auto/stop"));
+function showAuto(a, live) {
+  $("a-badge").textContent = a.on ? "ON" : "off"; $("a-go").disabled = a.on || live; $("a-stop").disabled = !a.on;
+  $("a-status").textContent = live ? "Not available in LIVE" : a.status;
+  const m = a.summary;
+  $("a-sum").textContent = m.days ? `So far: ${m.days} day${m.days === 1 ? "" : "s"}, ${m.trades} trade${m.trades === 1 ? "" : "s"}, ${m.wins} won` +
+    (m.trades ? `, total ${rs(m.net)} after charges (average ${rs(m.average)}, worst ${rs(m.worst)}, biggest fall ${rs(m.drawdown)})` : "") + ` · logs/${a.file}` : "No days recorded yet";
+}
 let rangeFilled = false;
 function showRange(r) {
   if (!rangeFilled || r.on) {
@@ -800,7 +818,7 @@ async function refreshState() {
     $("s-prof").textContent = rs(Math.max(0, s.net_realized));
   }
   const sm = s.summary; $("s-trades").textContent = `${sm.closed} (${sm.wins} / ${sm.losses})`;
-  const G = s.rules; showRange(s.range);
+  const G = s.rules; showRange(s.range); showAuto(s.auto, s.mode === "LIVE");
   $("s-rules").textContent = [G.max_trades ? `trades ${G.trades}/${G.max_trades}` : `trades ${G.trades}`,
     G.max_losses_in_row ? `losses in a row ${G.losses_in_row}/${G.max_losses_in_row}` : "",
     G.max_loss_per_trade ? `max loss ₹${G.max_loss_per_trade.toLocaleString("en-IN")}/trade` : "",

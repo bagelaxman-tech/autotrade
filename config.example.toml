@@ -32,6 +32,9 @@ range_type = "CE"
 range_buy = 88
 range_sell = 95
 range_qty = 4615
+# Auto breakout on the chain page (PRACTICE only).
+auto_lots = 1
+auto_stop_points = 28         # ₹1,820 a lot if the stop is hit, before charges
 watch_kite = true             # LIVE: trades made directly in Kite count and get the app's exits
 
 profit_lock = 20000           # once this profit is booked and nothing is open,

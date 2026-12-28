@@ -70,6 +70,9 @@ class Settings:
     range_sell: float = 95.0
     range_qty: int = 4615
     range_zone: float = 1.0              # buys when the offer is within this many points under range_buy
+    # Auto breakout (PRACTICE only, turned on from the chain page). See autotrade/auto_breakout.py.
+    auto_lots: int = 1
+    auto_stop_points: float = 28.0       # ₹1,820 a lot; about ₹1,920 with charges
     # LIVE: keep reading your Kite positions, so trades made directly in Kite count towards the
     # loss limit and get the app's exits.
     watch_kite: bool = True
@@ -163,6 +166,8 @@ def validate(s: Settings) -> None:
     for name in ("max_loss_per_trade", "max_trades_per_day", "loss_break_min", "max_losses_in_row"):
         if getattr(s, name) < 0:
             raise ValueError(f"{name} can't be negative (0 turns it off)")
+    if s.auto_lots < 1 or s.auto_stop_points <= 0:
+        raise ValueError("auto_lots must be at least 1 and auto_stop_points above 0")
     if s.sideways_window_min < 20:
         raise ValueError("sideways_window_min must be at least 20")
     if s.profit_lock_mode not in ("day", "trade"):

@@ -69,6 +69,8 @@ class AppState:
         self.engine = (Engine(self.s, chain, self.quotes, broker) if clock is None
                        else Engine(self.s, chain, self.quotes, broker, clock=clock))
         self.engine.candles = self.candles
+        if self.sim and self.replay is None:
+            self.engine.auto.use_files("-sim")      # made-up prices never mix with the real record
         threading.Thread(target=self._loop, daemon=True, name="monitor").start()
 
     def _loop(self) -> None:
@@ -350,6 +352,16 @@ def create_app(settings: Settings, sim: bool = False, replay: dict | None = None
         if st.engine is None:
             raise HTTPException(409, "Log in first")
         return st.engine.range.stop()
+
+    @app.post("/api/auto/{what}")
+    def auto(what: str, request: Request):
+        """Automatic breakout trades, PRACTICE only: start refuses in LIVE."""
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        if what not in ("start", "stop"):
+            raise HTTPException(404, "Use start or stop")
+        return st.engine.auto.start() if what == "start" else st.engine.auto.stop()
 
     @app.post("/api/kill")
     def kill(request: Request):

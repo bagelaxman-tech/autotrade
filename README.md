@@ -121,7 +121,7 @@ These only refuse new buys. They never block a sell. Change them in `config.toml
 
 | Rule | Default | Setting |
 | --- | --- | --- |
-| Loss per trade if the stop is hit, which caps the lots | ₹4,000 | `max_loss_per_trade` |
+| Loss per trade if the stop is hit, which caps the lots | ₹2,000 | `max_loss_per_trade` |
 | Room left: a buy must fit in the daily limit if every open stop is hit | on with the rule above | |
 | Break after a losing trade | 15 min | `loss_break_min` |
 | Losing trades in a row that end the day | 3 | `max_losses_in_row` |
@@ -132,6 +132,15 @@ These only refuse new buys. They never block a sell. Change them in `config.toml
 it travelled, and it is still inside that hour's range. It describes the past hour and
 does not predict the next one. The rules cap losses; they don't make trades profitable.
 A stop can fill below its price in a fast market, so a loss can go past the planned amount.
+
+### Range rule (PRACTICE only)
+
+**Range rule** on the chain page buys one option near a price, sells it at a higher
+one, and repeats, for example buy near 88 and sell at 95. Start it from the form; it
+is off after every restart. Each buy passes all the checks and rules above and gets the
+normal stop-loss. The rule turns itself off when a trade ends any way other than at the
+sell price, when a daily limit is reached, and at the expiry-day cut-off. Because the
+sideways rule would stop it buying in a range, the form has a box to allow that.
 
 ### LIVE follows your Kite account
 

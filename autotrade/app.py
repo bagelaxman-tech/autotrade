@@ -336,6 +336,21 @@ def create_app(settings: Settings, sim: bool = False, replay: dict | None = None
         live._event("danger", "LIVE: taps now send REAL orders to Kite. Loss limit, profit lock and exits apply.")
         return {"ok": True, "mode": "LIVE"}
 
+    @app.post("/api/range/start")
+    def range_start(request: Request, strike: int, opt: str, buy: float, sell: float, qty: int,
+                    sideways: bool = False):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        return st.engine.range.start(strike, opt.upper(), buy, sell, qty, sideways)
+
+    @app.post("/api/range/stop")
+    def range_stop(request: Request):
+        check_token(request)
+        if st.engine is None:
+            raise HTTPException(409, "Log in first")
+        return st.engine.range.stop()
+
     @app.post("/api/kill")
     def kill(request: Request):
         check_token(request)

@@ -19,13 +19,19 @@ warn_levels = [5000, 7500]
 auto_squareoff_loss = 320000  # last-resort backstop
 
 # Rules that limit losses. They only refuse new buys, never a sell. 0 turns a rule off.
-max_loss_per_trade = 4000     # rupees lost if the stop-loss is hit; caps how many lots you can buy
+max_loss_per_trade = 2000     # rupees lost if the stop-loss is hit; caps how many lots you can buy
 max_trades_per_day = 8        # positions opened in a day
 loss_break_min = 15           # minutes without new buys after a losing trade
 max_losses_in_row = 3         # this many losing trades in a row ends the day
 sideways_rule = "block"       # Nifty going back and forth: "block" new buys, "warn" or "off"
 sideways_window_min = 60      # judged over this many minutes...
 sideways_threshold = 0.2      # ...net move / distance travelled, below this is sideways
+# Range rule on the chain page (PRACTICE only): these pre-fill its form.
+range_strike = 25300
+range_type = "CE"
+range_buy = 88
+range_sell = 95
+range_qty = 4615
 watch_kite = true             # LIVE: trades made directly in Kite count and get the app's exits
 
 profit_lock = 20000           # once this profit is booked and nothing is open,

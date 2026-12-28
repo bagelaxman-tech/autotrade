@@ -36,7 +36,7 @@ def phone(app, ip="192.168.1.20"):
 
 def test_phone_on_wifi_needs_the_pin(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOTRADE_PIN", "482913")
-    app = create_app(Settings(log_dir=str(tmp_path), host="0.0.0.0", remote_access="lan"), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path), host="0.0.0.0", remote_access="lan"), sim=True)
     c = phone(app)
     r = c.get("/chain")
     assert r.status_code == 303 and r.headers["location"].startswith("/pin")
@@ -52,7 +52,7 @@ def test_phone_on_wifi_needs_the_pin(tmp_path, monkeypatch):
 
 def test_no_pin_means_no_remote_access(tmp_path, monkeypatch):
     monkeypatch.delenv("AUTOTRADE_PIN", raising=False)
-    app = create_app(Settings(log_dir=str(tmp_path), host="0.0.0.0", remote_access="lan"), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path), host="0.0.0.0", remote_access="lan"), sim=True)
     assert phone(app).get("/chain").status_code == 403
-    app2 = create_app(Settings(log_dir=str(tmp_path)), sim=True)
+    app2 = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
     assert phone(app2).get("/chain").status_code == 403       # default: laptop only

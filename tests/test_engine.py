@@ -25,7 +25,9 @@ class Clock:
 
 
 def make(tmp_path, at=datetime(2026, 12, 21, 10, 0, tzinfo=IST), spot=24010.0, **overrides):
-    s = Settings(log_dir=str(tmp_path), holidays=[date(2026, 12, 25), date(2027, 1, 26)], **overrides)
+    # These tests are about the engine; the loss rules have their own in test_rules.py.
+    off = dict(max_loss_per_trade=0, max_trades_per_day=0, loss_break_min=0, max_losses_in_row=0, sideways_rule="off")
+    s = Settings(log_dir=str(tmp_path), holidays=[date(2026, 12, 25), date(2027, 1, 26)], **{**off, **overrides})
     validate(s)
     chain = OptionChain(make_sim_chain(MON, spot=24000))
     q = QuoteStore()

@@ -53,6 +53,19 @@ class Settings:
     double_tap_ms: int = 700
     entry_order_timeout_s: float = 5.0   # cancel a buy that hasn't filled after this long
 
+    # --- Rules that limit losses (see autotrade/rules.py). They only refuse new buys, never a sell. ---
+    # 0 turns a rule off.
+    max_loss_per_trade: float = 4_000    # rupees lost if the stop-loss is hit (1% of capital)
+    max_trades_per_day: int = 8          # positions opened in a day
+    loss_break_min: float = 15           # minutes without new buys after a losing trade
+    max_losses_in_row: int = 3           # this many losing trades in a row ends the day
+    sideways_rule: str = "block"         # Nifty going back and forth: "block" new buys, "warn", or "off"
+    sideways_window_min: int = 60        # judged over this many minutes
+    sideways_threshold: float = 0.2      # net move / distance travelled; lower = stricter about what is sideways
+    # LIVE: keep reading your Kite positions, so trades made directly in Kite count towards the
+    # loss limit and get the app's exits.
+    watch_kite: bool = True
+
     # --- Exits (None means "not set", no automatic exit) --------------------
     # Percent of your entry price: stop_loss_pct = 10 sells if the premium falls 10% below
     # what you paid. Points (stop_loss_points / target_points) win if you set them.
@@ -137,6 +150,13 @@ def validate(s: Settings) -> None:
         raise ValueError("Need 0 < daily_loss_limit <= auto_squareoff_loss <= capital")
     if s.daily_loss_action not in ("kill", "block"):
         raise ValueError('daily_loss_action must be "kill" or "block"')
+    if s.sideways_rule not in ("block", "warn", "off"):
+        raise ValueError('sideways_rule must be "block", "warn" or "off"')
+    for name in ("max_loss_per_trade", "max_trades_per_day", "loss_break_min", "max_losses_in_row"):
+        if getattr(s, name) < 0:
+            raise ValueError(f"{name} can't be negative (0 turns it off)")
+    if s.sideways_window_min < 20:
+        raise ValueError("sideways_window_min must be at least 20")
     if s.profit_lock_mode not in ("day", "trade"):
         raise ValueError('profit_lock_mode must be "day" or "trade"')
     for name in ("stop_loss_pct", "target_pct", "trail_pct"):

@@ -125,7 +125,7 @@ def test_adopts_positions_already_in_kite(tmp_path):
 
 
 def test_live_switch_needs_real_kite_login(tmp_path):
-    app = create_app(Settings(log_dir=str(tmp_path)), sim=True)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=True)
     c = TestClient(app, base_url="http://127.0.0.1")
     tok = app.state.st.token
     r = c.post("/api/mode/live?confirm=LIVE", headers={"X-Autotrade-Token": tok}).json()
@@ -135,7 +135,7 @@ def test_live_switch_needs_real_kite_login(tmp_path):
 
 def test_live_switch_flow_with_fake_kite(tmp_path):
     from autotrade.market import make_sim_chain
-    app = create_app(Settings(log_dir=str(tmp_path)), sim=False)
+    app = create_app(Settings(sideways_rule="off", log_dir=str(tmp_path)), sim=False)
     st = app.state.st
     kite = FakeKite()
     kite.access_token = "x"

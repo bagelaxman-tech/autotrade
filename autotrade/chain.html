@@ -172,6 +172,7 @@
     #chartbox .ch { padding:4px 8px; gap:6px; flex-wrap:wrap; }
     #chartbox .cb { flex-direction:column; padding:0 8px 8px; }
     #cv { height:200px; } #lean { width:auto; border-left:0; padding-left:0; max-height:none; }
+    .sum > span:has(#s-rules) { grid-column:1/-1; }
     td { padding:6px 4px; } td.ltp { min-width:0; } td.strike { min-width:56px; }
     #dock .dh { padding:6px 8px; gap:8px; flex-wrap:wrap; } #dock .rules { display:none; }
     #dock .db { max-height:40vh; } #dock table { font-size:12px; }
@@ -238,6 +239,8 @@
   <span><span class="k">Loss vs ₹<span id="s-lim"></span> kill switch</span><span class="meter"><i id="s-lossbar" style="background:var(--down)"></i></span> <span id="s-loss"></span></span>
   <span><span class="k">Booked profit vs ₹<span id="s-plock"></span> lock</span><span class="meter"><i id="s-profbar" style="background:var(--up)"></i></span> <span id="s-prof"></span></span>
   <span><span class="k">Trades (won / lost)</span><b id="s-trades">–</b></span>
+  <span title="Rules that limit losses. Change them in config.toml"><span class="k">Rules</span><b id="s-rules">–</b></span>
+  <span id="s-kitebox" hidden title="Everything traded in your Kite account today, including trades not made in this app. The daily loss limit uses this."><span class="k">Kite day P&amp;L</span><b id="s-kite">–</b></span>
   <span title="Executed orders are charged: ₹20 brokerage each, plus STT, exchange, SEBI, stamp and GST (Zerodha rates)"><span class="k">Orders · charges</span><b><span id="s-orders">0</span> · <span id="s-charges">₹0.00</span></b></span>
 
   <span id="s-alert"></span>
@@ -764,11 +767,18 @@ async function refreshState() {
     $("s-prof").textContent = rs(Math.max(0, s.net_realized));
   }
   const sm = s.summary; $("s-trades").textContent = `${sm.closed} (${sm.wins} / ${sm.losses})`;
+  const G = s.rules;
+  $("s-rules").textContent = [G.max_trades ? `trades ${G.trades}/${G.max_trades}` : `trades ${G.trades}`,
+    G.max_losses_in_row ? `losses in a row ${G.losses_in_row}/${G.max_losses_in_row}` : "",
+    G.max_loss_per_trade ? `max loss ₹${G.max_loss_per_trade.toLocaleString("en-IN")}/trade` : "",
+    G.market.state === "sideways" ? "market sideways" : G.market.state === "moving" ? "market moving" : ""].filter(Boolean).join(" · ");
+  $("s-kitebox").hidden = s.kite_day_pnl == null;
+  if (s.kite_day_pnl != null) { $("s-kite").textContent = rs(s.kite_day_pnl); sign($("s-kite"), s.kite_day_pnl); }
   const al = $("s-alert"); al.textContent = ""; al.className = "";
   if (s.entries_blocked) { al.textContent = s.entries_blocked.startsWith("Profit") ? "Profit lock on: no new entries today" : "New entries blocked today"; al.className = s.entries_blocked.startsWith("Profit") ? "alert ok" : "alert"; al.title = s.entries_blocked; }
   const bn = $("bnr"); bn.innerHTML = "";
   const addB = (t, cls) => { const e = document.createElement("span"); e.textContent = t; if (cls) e.className = cls; bn.appendChild(e); };
-  if (s.halted) addB("Stopped for the day: the kill switch fired. No new trades until tomorrow.", "danger");
+  if (s.halted) addB(s.entries_blocked || "Stopped for the day: the kill switch fired. No new trades until tomorrow.", "danger");
   if (s.price_age != null && s.price_age > 2) addB(`Prices are ${s.price_age}s old. Taps are refused until fresh prices arrive.`, "warn");
   s.banners.forEach(t => addB(t));
   const recent = s.events.find(e => e.level === "warn" || e.level === "danger");

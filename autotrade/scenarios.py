@@ -19,6 +19,7 @@ from datetime import date, time
 from pathlib import Path
 
 from .broker import DryRunBroker
+from .candles import Candles
 from .config import Settings, validate
 from .engine import Engine
 from .instruments import OptionChain
@@ -27,6 +28,9 @@ from .market_calendar import MarketCalendar
 from .sim import MarketParams, RealisticMarket, Regime, SimClock, sim_start, slippage_model
 
 STEP_S = 2.0
+# The named scenarios show one guard each (kill switch, profit lock...), so the other loss rules are off there.
+RULES_OFF = {"max_loss_per_trade": 0, "max_trades_per_day": 0, "loss_break_min": 0, "max_losses_in_row": 0,
+             "sideways_rule": "off"}
 MON, TUE = date(2026, 12, 21), date(2026, 12, 22)   # TUE is a weekly expiry
 
 
@@ -113,6 +117,7 @@ def run_day(sc: Scenario, log_dir: Path) -> dict:
     broker = DryRunBroker(quotes, s.product, slippage=slippage_model(random.Random(sc.seed + 1), mkt))
     mkt.step(clock(), 0, clock.wall())
     eng = Engine(s, chain, quotes, broker, clock=clock, wall=clock.wall, mono=clock.mono)
+    eng.candles = Candles()
     end = sim_start(sc.day, sc.end)
     open_spot, hi, lo = mkt.spot, mkt.spot, mkt.spot
     premium_path = []
@@ -120,6 +125,7 @@ def run_day(sc: Scenario, log_dir: Path) -> dict:
         clock.advance(STEP_S)
         mkt.step(clock(), STEP_S, clock.wall())
         hi, lo = max(hi, mkt.spot), min(lo, mkt.spot)
+        eng.candles.add(clock.wall(), mkt.spot)
         sc.bot.act(eng, clock)
         eng.monitor()
         if int(clock.wall()) % 900 == 0:
@@ -179,6 +185,13 @@ def eng_refusals(eng) -> Counter:
 
 
 def named_scenarios() -> list[Scenario]:
+    out = _named()
+    for sc in out:
+        sc.settings = {**RULES_OFF, **sc.settings}
+    return out
+
+
+def _named() -> list[Scenario]:
     return [
         Scenario(
             "Trend day, targets",

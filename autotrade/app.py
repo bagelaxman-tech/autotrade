@@ -68,6 +68,7 @@ class AppState:
         broker = DryRunBroker(self.quotes, self.s.product, slippage=slippage)
         self.engine = (Engine(self.s, chain, self.quotes, broker) if clock is None
                        else Engine(self.s, chain, self.quotes, broker, clock=clock))
+        self.engine.candles = self.candles
         threading.Thread(target=self._loop, daemon=True, name="monitor").start()
 
     def _loop(self) -> None:
@@ -323,7 +324,8 @@ def create_app(settings: Settings, sim: bool = False, replay: dict | None = None
         live_s = dataclasses.replace(settings, dry_run=False)
         live = Engine(live_s, eng.chain, st.quotes, KiteBroker(st.kite, settings.product))
         try:
-            live.adopt_positions(st.kite.positions().get("net", []))
+            live.candles = st.candles
+            live.go_live(st.kite.positions().get("net", []))
             others = [o for o in st.kite.orders() if o.get("status") in ("OPEN", "TRIGGER PENDING")]
             if others:
                 live._event("warn", f"{len(others)} order(s) already open in Kite that this app didn't place. "

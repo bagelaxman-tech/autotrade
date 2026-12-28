@@ -94,6 +94,12 @@ class DryRunBroker:
     def notes(self) -> list[tuple[str, str]]:
         return []
 
+    def rejected_sells(self) -> list[int]:
+        return []
+
+    def account_rows(self) -> list[dict] | None:
+        return None      # practice has no Kite account to compare with
+
 
 class BrokerRejected(Exception):
     """Kite refused the order. The message is written for the trader."""
@@ -130,6 +136,8 @@ class KiteBroker:
         self._mods: dict[str, int] = {}
         self._notes: list[tuple[str, str]] = []
         self._last_poll = -1e9
+        self._rejected_sells: list[int] = []     # tokens whose sell Kite rejected after accepting it
+        self._account_down = False
 
     @property
     def open_orders(self) -> dict[str, Order]:
@@ -184,6 +192,8 @@ class KiteBroker:
             elif status in ("REJECTED", "CANCELLED"):
                 o.status = status
                 if status == "REJECTED":
+                    if o.side == "SELL":
+                        self._rejected_sells.append(o.contract.token)
                     self._notes.append(("refused", plain_kite_error(Exception(r.get("status_message") or "rejected"))
                                         + f" ({o.side} {o.contract.label})"))
                 elif oid not in self._cancelling:
@@ -224,3 +234,23 @@ class KiteBroker:
     def notes(self) -> list[tuple[str, str]]:
         out, self._notes = self._notes, []
         return out
+
+    def rejected_sells(self) -> list[int]:
+        out, self._rejected_sells = self._rejected_sells, []
+        return out
+
+    def working(self, token: int) -> bool:
+        """Any order of ours on this contract that could still fill, including ones being cancelled."""
+        return any(o.contract.token == token for o in self._orders.values())
+
+    def account_rows(self) -> list[dict] | None:
+        """Every net position in the Kite account today (closed ones too), or None if it can't be read."""
+        try:
+            rows = list(self.kite.positions()["net"])
+        except Exception as e:
+            if not self._account_down:           # say it once, not every few seconds
+                self._notes.append(("warn", f"Couldn't read your Kite positions: {plain_kite_error(e)}"))
+            self._account_down = True
+            return None
+        self._account_down = False
+        return rows
